@@ -4,6 +4,27 @@ All notable changes to `batchwork-ai` are documented here. The format follows [K
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-09-20
+
+This release adds five new batch modalities — image editing, moderation, audio transcription, audio translation, and video generation — plus Azure OpenAI Batch support for text deployments.
+
+### Added
+
+- `batch_image_edits()` and `submit|run image-edits` — batch image editing for OpenAI and xAI via `/v1/images/edits`. Source images are `BatchImageFileRef`/`BatchImageUrlRef` references with an optional `mask` on OpenAI; xAI accepts image URLs only and rejects masks and file IDs before any network request. Edited images land on `result.images` exactly like generation.
+- `batch_moderations()` and `submit|run moderations` — batch content moderation for OpenAI (`omni-moderation-latest`, text + `image_urls`) and Mistral (text-only). Verdicts land on `result.moderation` as `BatchModeration` (`flagged`, `categories`, `category_scores`); Mistral's missing top-level flag is computed as "any category flagged".
+- `batch_transcriptions()` and `submit|run transcriptions` — batch audio transcription for Groq, Mistral, and Together AI from hosted audio URLs, with `language` and `timestamp_granularities` support. Transcripts land on `result.text` with timestamped `result.segments` when requested.
+- `batch_translations()` and `submit|run translations` — batch audio translation to English for Groq and Together AI. Mistral batches transcriptions but not translations and raises `UnsupportedProviderError`.
+- `batch_videos()` and `submit|run videos` — batch video generation for xAI (Grok Imagine). Prompts go through `/v1/videos/generations`, with per-line routing to `/v1/videos/edits` and `/v1/videos/extensions` via `provider_options["xai"]` (`videoUrl`, `mode`, `referenceImageUrls`, `resolution`, `imageUrl`). Results land on `result.videos` as signed URLs that expire ~1h after completion; the CLI does not materialize videos. OpenAI's Videos API (Sora) is deliberately unsupported — it is deprecated and shuts down September 2026 — and Google's Veo models are not batch-compatible; both raise `UnsupportedProviderError`.
+- Azure OpenAI Batch provider (`azure/<deployment>`) for Chat Completions, Responses, and legacy Completions text batches. Authenticates with an `api-key` header from `AZURE_API_KEY` or `AZURE_OPENAI_API_KEY`, resolves the resource from `AZURE_RESOURCE_NAME` or a base URL, and reads `provider_options` under the `openai` key.
+- CLI: `submit` and `run` subcommands for all five new modalities with JSON, JSONL, constrained CSV, and text transports (text excluded for image edits); new `models.*` profile keys; `azure` provider and `videos`/`image-edits`/`moderations`/`transcriptions`/`translations` `modality` values in machine output.
+- Machine output contract additions (schema version stays 1, additive): `moderation`, `segments`, and `videos` result fields.
+- Registry schema version 3 with automatic backup-and-migrate for v1/v2 databases, widening provider/modality constraints for `azure` and the new modalities.
+- `generated_videos` soft volume gate at 20 requested videos (`--allow-large-batch`).
+
+### Changed
+
+- The `batchwork-ai` Agent Skill is now version 0.2.0, covering the new modalities, Azure provider, and video/audio result guidance.
+
 ## [0.2.3] - 2026-07-23
 
 ### Changed
@@ -76,6 +97,7 @@ First release published to PyPI as `batchwork-ai`.
 
 Initial tagged version; superseded by 0.1.1 for the PyPI name change.
 
+[0.3.0]: https://github.com/ajanraj/batchwork-ai/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/ajanraj/batchwork-ai/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/ajanraj/batchwork-ai/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/ajanraj/batchwork-ai/compare/v0.2.0...v0.2.1
