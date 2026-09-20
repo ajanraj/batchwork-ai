@@ -4,7 +4,8 @@ description: >-
   Use this skill when the user names Batchwork, the batchwork CLI, or an
   existing Batchwork job and needs to install or configure it; submit,
   monitor, retrieve, cancel, resume, or adopt provider-native text,
-  embedding, or image batches; parse Batchwork JSON or JSONL; troubleshoot
+  embedding, image, image-edit, moderation, transcription, translation, or
+  video batches; parse Batchwork JSON or JSONL; troubleshoot
   Batchwork exits; or recover interrupted or partial Batchwork work. Do not
   use for ordinary synchronous model calls, Python SDK implementation, generic
   shell JSON parsing, provider APIs without Batchwork context, or general
@@ -12,15 +13,15 @@ description: >-
 license: MIT
 compatibility: Requires an installed Batchwork CLI; provider operations require network access and environment-supplied credentials.
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 # Operate Batchwork safely
 
 Invoke the installed `batchwork` executable directly. Operate one provider-native text,
-embedding, or image batch at a time. Use lifecycle commands or the transparent `run`
-composition; do not create a planner, scheduler, checkpoint store, retry engine, or
-multi-batch orchestration layer.
+embedding, image, image-edit, moderation, transcription, translation, or video batch at a
+time. Use lifecycle commands or the transparent `run` composition; do not create a planner,
+scheduler, checkpoint store, retry engine, or multi-batch orchestration layer.
 
 Activate only when Batchwork, `batchwork`, or an existing Batchwork job is explicit in the
 request or established context. Do not activate for generic batching, provider APIs, JSONL,
@@ -131,8 +132,10 @@ stream, unknown submission outcome, timeout, or registry failure.
 
 ## Command selection
 
-- `submit text|embeddings|images`: create one job, record identity, and return.
-- `run text|embeddings|images`: submit, wait, and retrieve available results.
+- `submit text|embeddings|images|image-edits|moderations|transcriptions|translations|videos`:
+  create one job, record identity, and return.
+- `run text|embeddings|images|image-edits|moderations|transcriptions|translations|videos`:
+  submit, wait, and retrieve available results.
 - `status JOB`: one current snapshot; no wait.
 - `wait JOB`: poll until terminal or local timeout; no remote cancellation on timeout.
 - `results JOB`: one status refresh and one terminal retrieval attempt; no wait.
@@ -172,3 +175,10 @@ absent or an empty non-symlink directory before remote work. Do not clean, overw
 choose an alternate target. Preserve completed files and `manifest.json` after partial
 failure. Read [image materialization](references/image-materialization.md) before downloading
 Batchwork image results.
+
+## Audio and video
+
+Transcription and translation audio inputs must be hosted URLs; local audio files are not
+uploaded by the CLI. Video results are signed URLs that expire approximately one hour after
+completion: relay them promptly and never attempt `--output-dir` materialization, which is
+image-only.

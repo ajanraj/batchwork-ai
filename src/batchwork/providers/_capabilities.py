@@ -10,6 +10,7 @@ from batchwork.types import BatchProvider
 BATCH_METADATA_PROVIDERS = frozenset(
     {
         BatchProvider.OPENAI,
+        BatchProvider.AZURE,
         BatchProvider.GROQ,
         BatchProvider.MISTRAL,
         BatchProvider.TOGETHER,

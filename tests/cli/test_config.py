@@ -232,3 +232,49 @@ text = "openai/explicit"
 
     assert json.loads(environment.stdout)["profile"] == "environment"
     assert json.loads(explicit.stdout)["profile"] == "explicit"
+
+
+def test_config_accepts_every_modality_model_key(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        """\
+schema_version = 1
+[profiles.work.models]
+text = "openai/gpt-test"
+embeddings = "openai/text-embedding-3-large"
+images = "openai/gpt-image-1"
+image-edits = "openai/gpt-image-1"
+moderations = "openai/omni-moderation-latest"
+transcriptions = "groq/whisper-large-v3"
+translations = "groq/whisper-large-v3"
+videos = "xai/grok-imagine-video"
+"""
+    )
+
+    validate = CliRunner().invoke(cli, ["--config", str(path), "config", "validate"])
+    show = CliRunner().invoke(
+        cli, ["--json", "--config", str(path), "--profile", "work", "config", "show"]
+    )
+
+    assert validate.exit_code == 0, validate.stderr
+    models = json.loads(show.stdout)["models"]
+    assert set(models) == {
+        "text",
+        "embeddings",
+        "images",
+        "image-edits",
+        "moderations",
+        "transcriptions",
+        "translations",
+        "videos",
+    }
+
+
+def test_config_still_rejects_unknown_model_key(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text("schema_version = 1\n[profiles.work.models]\naudio = 'groq/whisper-large-v3'\n")
+
+    result = CliRunner().invoke(cli, ["--config", str(path), "config", "validate"])
+
+    assert result.exit_code == 3
+    assert 'unknown key "audio"' in json.loads(result.stderr)["error"]["message"]

@@ -216,7 +216,7 @@ class OpenAICompatibleAdapter:
         provider: BatchProvider,
         *,
         http_client: httpx.AsyncClient | None,
-        default_base_url: str,
+        default_base_url: str | None,
         env_var: str,
         label: str,
         line_format: str = "method-url",
@@ -226,6 +226,10 @@ class OpenAICompatibleAdapter:
         file_name: str | None = None,
         file_uploader: _FileUploader | None = None,
         normalize_endpoint: Callable[[str], str] | None = None,
+        line_extras: Callable[[str], Mapping[str, object] | None] | None = None,
+        auth_headers: Callable[[ProviderCredentials], Mapping[str, str]] | None = None,
+        resolve_base_url: Callable[[ProviderCredentials], str] | None = None,
+        batch_endpoint: Callable[[str], str] | None = None,
     ) -> None:
         self.id = provider
         self._client = http_client
@@ -239,11 +243,21 @@ class OpenAICompatibleAdapter:
         self._file_name = file_name
         self._file_uploader = file_uploader
         self._normalize_endpoint = normalize_endpoint
+        self._line_extras = line_extras
+        self._auth_headers = auth_headers
+        self._resolve_base_url = resolve_base_url
+        self._batch_endpoint = batch_endpoint
 
     def _base(self, credentials: ProviderCredentials) -> str:
+        if self._resolve_base_url is not None:
+            return self._resolve_base_url(credentials)
+        if self._default_base_url is None:
+            raise BatchworkError(f"batchwork: missing {self._label} base URL.")
         return base_url(credentials, self._default_base_url)
 
     def _headers(self, credentials: ProviderCredentials) -> dict[str, str]:
+        if self._auth_headers is not None:
+            return merge_headers(self._auth_headers(credentials), credentials)
         key = api_key(credentials, [self._env_var], self._label)
         return merge_headers({"Authorization": f"Bearer {key}"}, credentials)
 
@@ -291,7 +305,12 @@ class OpenAICompatibleAdapter:
         for item in built:
             body = {key: value for key, value in item.body.items() if key != "stream"}
             if self._line_format == "body-only":
-                lines.append({"custom_id": item.custom_id, "body": body})
+                line: dict[str, object] = {"custom_id": item.custom_id, "body": body}
+                if self._line_extras is not None:
+                    extras = self._line_extras(item.endpoint or normalized)
+                    if extras:
+                        line.update(extras)
+                lines.append(line)
             else:
                 lines.append(
                     {"custom_id": item.custom_id, "method": "POST", "url": normalized, "body": body}
@@ -315,7 +334,7 @@ class OpenAICompatibleAdapter:
             )
         create_body: dict[str, object] = {
             "completion_window": self._completion_window,
-            "endpoint": normalized,
+            "endpoint": (self._batch_endpoint(normalized) if self._batch_endpoint else normalized),
             "input_file_id": input_file_id,
         }
         if metadata is not None:
@@ -413,4 +432,8 @@ def together_adapter(http_client: httpx.AsyncClient | None) -> OpenAICompatibleA
         line_format="body-only",
         file_purpose="batch-api",
         file_uploader=_upload_together_file,
+        # `method: "FILE"` switches Together's dispatch to fetch `body.file`.
+        line_extras=lambda endpoint: (
+            {"method": "FILE"} if endpoint.startswith("/v1/audio/") else None
+        ),
     )

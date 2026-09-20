@@ -7,17 +7,17 @@ Mistral uses file-backed Batch Jobs for chat and embeddings. Its JSONL and creat
 
 ## At a glance
 
-| Property          | Batchwork behavior                       |
-| ----------------- | ---------------------------------------- |
-| Output modalities | Text and embeddings                      |
-| Text inputs       | Messages, tools, images, and PDFs        |
-| Endpoints         | `/v1/chat/completions`, `/v1/embeddings` |
-| Submission        | JSONL upload, then `/batch/jobs`         |
-| Results           | Output and error JSONL files             |
-| Batch metadata    | Forwarded                                |
-| Webhooks          | Managed polling only                     |
-| Credential        | `MISTRAL_API_KEY`                        |
-| Default base URL  | `https://api.mistral.ai/v1`              |
+| Property | Batchwork behavior |
+| --- | --- |
+| Output modalities | Text, embeddings, moderation, transcription |
+| Text inputs | Messages, tools, images, and PDFs |
+| Endpoints | `/v1/chat/completions`, `/v1/embeddings`, `/v1/moderations`, `/v1/audio/transcriptions` |
+| Submission | JSONL upload, then `/batch/jobs` |
+| Results | Output and error JSONL files |
+| Batch metadata | Forwarded |
+| Webhooks | Managed polling only |
+| Credential | `MISTRAL_API_KEY` |
+| Default base URL | `https://api.mistral.ai/v1` |
 
 ## Text example
 
@@ -43,6 +43,29 @@ job = await client.batch_embeddings(
 ```
 
 Mistral does not support canonical `dimensions`. Public Python and CLI submissions reject unknown Mistral embedding provider options before upload.
+
+## Moderation and transcription
+
+```python
+from batchwork import BatchModerationRequest, BatchTranscriptionRequest
+
+job = await client.batch_moderations(
+    model="mistral/mistral-moderation-latest",
+    requests=[BatchModerationRequest(custom_id="comment-1", value="User comment text.")],
+)
+
+job = await client.batch_transcriptions(
+    model="mistral/voxtral-mini-latest",
+    requests=[
+        BatchTranscriptionRequest(
+            custom_id="call-1",
+            audio_url="https://example.com/call-1.mp3",
+        )
+    ],
+)
+```
+
+Mistral moderation is text-only and computes `flagged` as "any category flagged" when the provider omits it. Transcription bodies carry `file_url`; `audio_url` must be a hosted URL. Mistral does not batch translations. See [Moderation](/docs/modalities/moderations) and [Transcription](/docs/modalities/transcriptions).
 
 ## Lifecycle
 

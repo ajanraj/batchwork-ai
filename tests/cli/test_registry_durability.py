@@ -362,3 +362,126 @@ def test_registry_reset_fails_closed_while_external_writer_is_active(tmp_path: P
         assert connection.execute("SELECT COUNT(*) FROM jobs").fetchone() == (1,)
         assert connection.execute("PRAGMA user_version").fetchone() == (CURRENT_SCHEMA_VERSION,)
     assert list(tmp_path.glob("registry.sqlite3.recovery-*")) == []
+
+
+V2_SCHEMA = """
+CREATE TABLE jobs (
+    record_id TEXT PRIMARY KEY,
+    name TEXT UNIQUE,
+    provider TEXT NOT NULL
+        CHECK (provider IN ('anthropic','google','groq','mistral','openai','together','xai')),
+    provider_job_id TEXT NOT NULL,
+    provider_reference TEXT NOT NULL,
+    routing_fingerprint TEXT NOT NULL,
+    api_key_env TEXT NOT NULL,
+    base_url TEXT,
+    headers_json TEXT NOT NULL,
+    header_env_json TEXT NOT NULL,
+    modality TEXT CHECK (modality IS NULL OR modality IN ('text','embeddings','images')),
+    model TEXT,
+    profile TEXT,
+    status TEXT NOT NULL,
+    request_total INTEGER NOT NULL,
+    request_completed INTEGER NOT NULL,
+    request_failed INTEGER NOT NULL,
+    registered_at TEXT NOT NULL,
+    provider_created_at TEXT,
+    completed_at TEXT,
+    expires_at TEXT,
+    terminal_at TEXT,
+    last_refreshed_at TEXT,
+    UNIQUE (provider, provider_job_id, routing_fingerprint)
+)
+"""
+
+
+def _insert_v2_row(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        """INSERT INTO jobs VALUES (
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        )""",
+        (
+            "bw_0123456789abcdef0123456789abcdef",
+            "legacy-v2",
+            "openai",
+            "batch_123",
+            "openai:batch_123",
+            "1" * 64,
+            "TEST_API_KEY",
+            None,
+            "{}",
+            "{}",
+            "text",
+            "openai/gpt-test",
+            None,
+            "in_progress",
+            1,
+            0,
+            0,
+            datetime.now(UTC).isoformat(),
+            None,
+            None,
+            None,
+            None,
+            None,
+        ),
+    )
+
+
+def test_v2_migration_preserves_rows_and_creates_backup(tmp_path: Path) -> None:
+    registry = tmp_path / "registry.sqlite3"
+    with sqlite3.connect(registry) as connection:
+        connection.execute(V2_SCHEMA)
+        _insert_v2_row(connection)
+        connection.execute("PRAGMA user_version = 2")
+
+    migrated = get_job(registry, "legacy-v2")
+
+    assert migrated is not None
+    assert migrated.job.name == "legacy-v2"
+    with sqlite3.connect(registry) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone() == (CURRENT_SCHEMA_VERSION,)
+        assert connection.execute("SELECT name FROM jobs").fetchone() == ("legacy-v2",)
+    backups = list(tmp_path.glob("registry.sqlite3.migration-v2-*.sqlite3"))
+    assert len(backups) == 1
+    with sqlite3.connect(backups[0]) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone() == (2,)
+        assert connection.execute("SELECT name FROM jobs").fetchone() == ("legacy-v2",)
+
+
+def test_v3_constraints_accept_azure_and_new_modalities(tmp_path: Path) -> None:
+    registry = tmp_path / "registry.sqlite3"
+    insert_job(
+        registry,
+        name="videos-job",
+        model="xai/grok-imagine-video",
+        profile=None,
+        route=_route(),
+        snapshot=BatchSnapshot(
+            id="batch_videos",
+            provider=BatchProvider.XAI,
+            status=BatchStatus.IN_PROGRESS,
+            request_counts=BatchRequestCounts(total=1, completed=0, failed=0),
+        ),
+        registered_at=datetime.now(UTC),
+        modality="videos",
+    )
+    insert_job(
+        registry,
+        name="azure-job",
+        model="azure/gpt-4o-batch",
+        profile=None,
+        route=_route(),
+        snapshot=BatchSnapshot(
+            id="batch_azure",
+            provider=BatchProvider.AZURE,
+            status=BatchStatus.IN_PROGRESS,
+            request_counts=BatchRequestCounts(total=1, completed=0, failed=0),
+        ),
+        registered_at=datetime.now(UTC),
+        modality="text",
+    )
+
+    report = check_registry(registry)
+
+    assert (report.ok, report.user_version) == (True, CURRENT_SCHEMA_VERSION)

@@ -1,0 +1,1 @@
+{"schema_version":1,"type":"result","job":"bw_aaaabbbbccccddddeeeeffff00001111","result":{"custom_id":"video-0","status":"succeeded","videos":[{"url":"https://example.com/video.mp4","duration_seconds":8.0}]}}

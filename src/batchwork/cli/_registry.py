@@ -23,7 +23,7 @@ from batchwork.types import (
     is_terminal_status,
 )
 
-from ._contract import Job, Modality
+from ._contract import MODALITIES, Job, Modality
 
 _RECORD_ID = re.compile(r"^bw_[0-9a-f]{32}$")
 _JOB_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -32,8 +32,9 @@ _TERMINAL_STATUS_VALUES = tuple(
 )
 _TERMINAL_STATUS_PLACEHOLDERS = ", ".join("?" for _ in _TERMINAL_STATUS_VALUES)
 _PROVIDER_CONSTRAINT_VALUES = ", ".join(repr(provider.value) for provider in BatchProvider)
+_MODALITY_CONSTRAINT_VALUES = ", ".join(repr(modality) for modality in MODALITIES)
 _STATUS_CONSTRAINT_VALUES = ", ".join(repr(status.value) for status in BatchStatus)
-CURRENT_SCHEMA_VERSION = 2
+CURRENT_SCHEMA_VERSION = 3
 BUSY_TIMEOUT_MILLISECONDS = 5_000
 
 SCHEMA = f"""
@@ -73,7 +74,9 @@ CREATE TABLE jobs (
     base_url TEXT,
     headers_json TEXT NOT NULL,
     header_env_json TEXT NOT NULL,
-    modality TEXT CHECK (modality IS NULL OR modality IN ('text', 'embeddings', 'images')),
+    modality TEXT CHECK (
+        modality IS NULL OR modality IN ({_MODALITY_CONSTRAINT_VALUES})
+    ),
     model TEXT,
     profile TEXT,
     status TEXT NOT NULL CHECK (
@@ -93,7 +96,8 @@ CREATE TABLE jobs (
 )
 """
 
-_V1_COLUMNS = """
+# The jobs column set is identical across schema v1-v3; only the constraints changed.
+_JOB_COLUMNS = """
 record_id, name, provider, provider_job_id, provider_reference,
 routing_fingerprint, api_key_env, base_url, headers_json, header_env_json,
 modality, model, profile, status, request_total, request_completed,
@@ -269,7 +273,7 @@ def _migrate_v1_to_v2(path: Path, connection: sqlite3.Connection) -> None:
     connection.execute("BEGIN IMMEDIATE")
     try:
         version = _user_version(connection)
-        if version == CURRENT_SCHEMA_VERSION:
+        if version == 2:
             connection.commit()
             return
         if version != 1:
@@ -280,8 +284,28 @@ def _migrate_v1_to_v2(path: Path, connection: sqlite3.Connection) -> None:
                 connection.execute(f"ALTER TABLE jobs ADD COLUMN {name} TEXT")
         connection.execute("ALTER TABLE jobs RENAME TO jobs_v1")
         connection.execute(SCHEMA)
-        connection.execute(f"INSERT INTO jobs ({_V1_COLUMNS}) SELECT {_V1_COLUMNS} FROM jobs_v1")
+        connection.execute(f"INSERT INTO jobs ({_JOB_COLUMNS}) SELECT {_JOB_COLUMNS} FROM jobs_v1")
         connection.execute("DROP TABLE jobs_v1")
+        connection.execute("PRAGMA user_version = 2")
+    except BaseException:
+        connection.rollback()
+        raise
+    connection.commit()
+
+
+def _migrate_v2_to_v3(path: Path, connection: sqlite3.Connection) -> None:
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        version = _user_version(connection)
+        if version == CURRENT_SCHEMA_VERSION:
+            connection.commit()
+            return
+        if version != 2:
+            raise RegistrySchemaError(f"registry changed to schema {version} during migration")
+        connection.execute("ALTER TABLE jobs RENAME TO jobs_v2")
+        connection.execute(SCHEMA)
+        connection.execute(f"INSERT INTO jobs ({_JOB_COLUMNS}) SELECT {_JOB_COLUMNS} FROM jobs_v2")
+        connection.execute("DROP TABLE jobs_v2")
         connection.execute(f"PRAGMA user_version = {CURRENT_SCHEMA_VERSION}")
     except BaseException:
         connection.rollback()
@@ -335,9 +359,11 @@ def _open_registry_unlocked(path: Path, *, create: bool) -> Iterator[sqlite3.Con
             if has_jobs is not None:
                 raise RegistrySchemaError("unversioned registry schema is unsupported")
             _initialize(connection)
-        elif version == 1:
+        elif version in {1, 2}:
             _migration_backup(path, version)
-            _migrate_v1_to_v2(path, connection)
+            if version == 1:
+                _migrate_v1_to_v2(path, connection)
+            _migrate_v2_to_v3(path, connection)
         elif has_jobs is None:
             raise RegistrySchemaError("registry jobs table is missing")
         _enable_wal(connection)

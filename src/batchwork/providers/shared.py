@@ -30,8 +30,10 @@ from batchwork.errors import BatchworkError, _LimitExceededError
 from batchwork.types import (
     BatchImage,
     BatchLimits,
+    BatchModeration,
     BatchResult,
     BatchStatus,
+    BatchTranscriptionSegment,
     BatchUsage,
     ProviderCredentials,
 )
@@ -356,6 +358,9 @@ def text_from_body(value: object) -> str | None:
     output_text = value.get("output_text")
     if isinstance(output_text, str):
         return output_text
+    direct_text = value.get("text")
+    if isinstance(direct_text, str):
+        return direct_text
     output = value.get("output")
     if isinstance(output, Sequence):
         parts: list[str] = []
@@ -419,6 +424,66 @@ def images_from_body(value: object) -> list[BatchImage] | None:
     return images or None
 
 
+def segments_from_body(value: object) -> list[BatchTranscriptionSegment] | None:
+    """Read timestamped segments from a transcription-shaped response body."""
+
+    if not is_string_mapping(value) or not isinstance(value.get("text"), str):
+        return None
+    raw = value.get("segments")
+    if not isinstance(raw, Sequence):
+        return None
+    segments: list[BatchTranscriptionSegment] = []
+    for item in raw:
+        if not is_string_mapping(item):
+            continue
+        text = item.get("text")
+        if not isinstance(text, str):
+            continue
+        segments.append(
+            BatchTranscriptionSegment(
+                text=text,
+                start_second=_number(item.get("start")),
+                end_second=_number(item.get("end")),
+            )
+        )
+    return segments or None
+
+
+def moderation_from_body(value: object) -> BatchModeration | None:
+    """Read the verdict from a moderation-shaped response body."""
+
+    if not is_string_mapping(value):
+        return None
+    raw = value.get("results")
+    if not isinstance(raw, Sequence) or not raw or not is_string_mapping(raw[0]):
+        return None
+    first = raw[0]
+    if not is_string_mapping(first):
+        return None
+    raw_categories = first.get("categories")
+    categories = (
+        {key: item for key, item in raw_categories.items() if isinstance(item, bool)}
+        if is_string_mapping(raw_categories)
+        else {}
+    )
+    if not categories:
+        return None
+    raw_scores = first.get("category_scores")
+    category_scores = (
+        {
+            key: float(item)
+            for key, item in raw_scores.items()
+            if isinstance(item, (int, float)) and not isinstance(item, bool)
+        }
+        if is_string_mapping(raw_scores)
+        else {}
+    )
+    flagged = first.get("flagged")
+    if not isinstance(flagged, bool):
+        flagged = any(categories.values())
+    return BatchModeration(flagged=flagged, categories=categories, category_scores=category_scores)
+
+
 def usage_from_body(value: object) -> BatchUsage | None:
     if not is_string_mapping(value) or not is_string_mapping(value.get("usage")):
         return None
@@ -473,6 +538,8 @@ def normalize_openai_result(line: Mapping[str, object]) -> BatchResult:
                 "text": text_from_body(body),
                 "embedding": embedding_from_body(body),
                 "images": images_from_body(body),
+                "moderation": moderation_from_body(body),
+                "segments": segments_from_body(body),
                 "usage": usage_from_body(body),
             }
         )

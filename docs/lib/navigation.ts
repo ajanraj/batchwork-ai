@@ -86,6 +86,11 @@ export const docsSidebar = [
           "/docs/modalities/text",
           "/docs/modalities/embeddings",
           "/docs/modalities/images",
+          "/docs/modalities/image-edits",
+          "/docs/modalities/moderations",
+          "/docs/modalities/transcriptions",
+          "/docs/modalities/translations",
+          "/docs/modalities/videos",
         ],
       },
       {
@@ -93,6 +98,7 @@ export const docsSidebar = [
         items: [
           "/docs/providers",
           "/docs/providers/openai",
+          "/docs/providers/azure",
           "/docs/providers/anthropic",
           "/docs/providers/google",
           "/docs/providers/groq",

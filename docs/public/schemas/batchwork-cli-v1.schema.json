@@ -42,9 +42,37 @@
       "title": "BatchImage",
       "type": "object"
     },
+    "BatchModeration": {
+      "properties": {
+        "categories": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "title": "Categories",
+          "type": "object"
+        },
+        "category_scores": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Category Scores",
+          "type": "object"
+        },
+        "flagged": {
+          "title": "Flagged",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "flagged"
+      ],
+      "title": "BatchModeration",
+      "type": "object"
+    },
     "BatchProvider": {
       "enum": [
         "anthropic",
+        "azure",
         "google",
         "groq",
         "mistral",
@@ -167,6 +195,17 @@
           "default": null,
           "title": "Images"
         },
+        "moderation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BatchModeration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "response": {
           "anyOf": [
             {
@@ -177,6 +216,21 @@
             }
           ],
           "default": null
+        },
+        "segments": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/BatchTranscriptionSegment"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Segments"
         },
         "status": {
           "$ref": "#/$defs/BatchResultStatus"
@@ -203,6 +257,21 @@
             }
           ],
           "default": null
+        },
+        "videos": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/BatchVideo"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Videos"
         }
       },
       "required": [
@@ -344,6 +413,43 @@
       "title": "BatchStatus",
       "type": "string"
     },
+    "BatchTranscriptionSegment": {
+      "properties": {
+        "end_second": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Second"
+        },
+        "start_second": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Start Second"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "BatchTranscriptionSegment",
+      "type": "object"
+    },
     "BatchUsage": {
       "properties": {
         "input_tokens": {
@@ -387,6 +493,31 @@
         }
       },
       "title": "BatchUsage",
+      "type": "object"
+    },
+    "BatchVideo": {
+      "properties": {
+        "duration_seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration Seconds"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "title": "BatchVideo",
       "type": "object"
     },
     "ConfigProviderView": {
@@ -1066,7 +1197,12 @@
               "enum": [
                 "text",
                 "embeddings",
-                "images"
+                "images",
+                "image-edits",
+                "moderations",
+                "transcriptions",
+                "translations",
+                "videos"
               ],
               "type": "string"
             },

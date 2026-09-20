@@ -52,6 +52,11 @@ class BuiltRequest:
     endpoint: str
 
 
+def wire_provider(provider: BatchProvider) -> BatchProvider:
+    """Return the provider whose wire format `provider` serializes as."""
+    return BatchProvider.OPENAI if provider is BatchProvider.AZURE else provider
+
+
 _TEXT_PROVIDERS = frozenset(BatchProvider)
 _EMBEDDING_PROVIDERS = frozenset(
     {BatchProvider.OPENAI, BatchProvider.GOOGLE, BatchProvider.MISTRAL}
@@ -1032,6 +1037,7 @@ def build_text_bodies(
 ) -> list[BuiltRequest]:
     """Serialize text requests using request-over-default precedence."""
 
+    provider = wire_provider(provider)
     if provider not in _TEXT_PROVIDERS:
         raise BatchworkError(
             f"batchwork: provider {provider.value} does not offer batch text generation."
@@ -1264,6 +1270,430 @@ def build_image_bodies(
                 body["aspect_ratio"] = options["aspect_ratio"]
             endpoint = "/v1/images/generations"
         _validate_size(custom_id, body, limits)
+        built.append(BuiltRequest(body=body, custom_id=custom_id, endpoint=endpoint))
+    return built
+
+
+_IMAGE_EDIT_PROVIDERS = frozenset({BatchProvider.OPENAI, BatchProvider.XAI})
+_MODERATION_PROVIDERS = frozenset({BatchProvider.OPENAI, BatchProvider.MISTRAL})
+_TRANSCRIPTION_PROVIDERS = frozenset(
+    {BatchProvider.GROQ, BatchProvider.MISTRAL, BatchProvider.TOGETHER}
+)
+_TRANSLATION_PROVIDERS = frozenset({BatchProvider.GROQ, BatchProvider.TOGETHER})
+_VIDEO_PROVIDERS = frozenset({BatchProvider.XAI})
+
+_VIDEO_RESOLUTION_MAP = {"1280x720": "720p", "854x480": "480p", "640x480": "480p"}
+_VIDEO_OPTION_KEYS = frozenset({"mode", "videoUrl", "referenceImageUrls", "resolution", "imageUrl"})
+
+
+def _merge_item(
+    base: Mapping[str, object], request: Mapping[str, object], provider: BatchProvider
+) -> dict[str, object]:
+    item = {**base, **{key: value for key, value in request.items() if value is not None}}
+    merged_options = {
+        **_provider_options(base, provider),
+        **_provider_options(request, provider),
+    }
+    if merged_options:
+        item.pop("providerOptions", None)
+        item["provider_options"] = {provider.value: merged_options}
+    return item
+
+
+def _strict_options(item: Mapping[str, object], provider: BatchProvider) -> dict[str, object]:
+    raw = item.get("provider_options", item.get("providerOptions"))
+    if raw is not None and not is_string_mapping(raw):
+        raise _ProviderOptionError(
+            "batchwork: provider options must be a string-keyed mapping of provider options."
+        )
+    if is_string_mapping(raw):
+        selected = raw.get(provider.value)
+        if selected is not None and not is_string_mapping(selected):
+            raise _ProviderOptionError(
+                f'batchwork: provider options for "{provider.value}" must be a '
+                "string-keyed mapping."
+            )
+    return _provider_options(item, provider)
+
+
+def _image_ref_parts(ref: object) -> tuple[object, object]:
+    if not is_string_mapping(ref):
+        return None, None
+    return ref.get("file_id", ref.get("fileId")), ref.get("image_url", ref.get("imageUrl"))
+
+
+def _openai_image_ref(ref: object) -> dict[str, object]:
+    file_id, image_url = _image_ref_parts(ref)
+    if isinstance(file_id, str):
+        return {"file_id": file_id}
+    if isinstance(image_url, str):
+        return {"image_url": image_url}
+    raise BatchworkError("batchwork: image-edit image references must use `fileId` or `imageUrl`.")
+
+
+def build_image_edit_bodies(
+    provider: BatchProvider,
+    model_id: str,
+    requests: Sequence[Request],
+    defaults: Request | None = None,
+    limits: BatchLimits | None = None,
+    *,
+    strict: bool = False,
+) -> list[BuiltRequest]:
+    if provider not in _IMAGE_EDIT_PROVIDERS:
+        raise UnsupportedProviderError(
+            provider.value,
+            f'batchwork: provider "{provider.value}" does not offer batch image editing. '
+            "Image edits are supported for: openai, xai.",
+        )
+    validate_request_count(requests, limits)
+    base = _mapping(defaults)
+    built: list[BuiltRequest] = []
+    for custom_id, request in _assigned(requests):
+        item = _merge_item(base, request, provider)
+        options = _strict_options(item, provider) if strict else _provider_options(item, provider)
+        prompt = item.get("prompt")
+        if not isinstance(prompt, str):
+            raise BatchworkError("batchwork: image-edit request prompt must be a string.")
+        raw_images = item.get("images")
+        if not isinstance(raw_images, Sequence) or isinstance(raw_images, str) or not raw_images:
+            raise BatchworkError(
+                f'batchwork: image-edit request "{custom_id}" needs at least one entry in `images`.'
+            )
+        mask = item.get("mask")
+        n = item.get("n")
+        size = item.get("size")
+        if provider is BatchProvider.OPENAI:
+            body: dict[str, object] = {
+                "images": [_openai_image_ref(ref) for ref in raw_images],
+                "model": model_id,
+                "prompt": prompt,
+            }
+            if mask is not None:
+                body["mask"] = _openai_image_ref(mask)
+            if n is not None:
+                body["n"] = n
+            if size is not None:
+                body["size"] = size
+        else:
+            if mask is not None:
+                raise BatchworkError(
+                    f'batchwork: image-edit request "{custom_id}" has a `mask`, but xAI '
+                    "image edits do not support masks."
+                )
+            if size is not None:
+                raise BatchworkError(
+                    f'batchwork: image-edit request "{custom_id}" has `size`, but xAI '
+                    "image edits take `providerOptions.xai.aspect_ratio` instead."
+                )
+            urls: list[str] = []
+            for ref in raw_images:
+                file_id, image_url = _image_ref_parts(ref)
+                if file_id is not None:
+                    raise BatchworkError(
+                        f'batchwork: image-edit request "{custom_id}" uses a `fileId` '
+                        "reference, but xAI image edits accept image URLs only."
+                    )
+                if not isinstance(image_url, str):
+                    raise BatchworkError(
+                        "batchwork: image-edit image references must use `fileId` or `imageUrl`."
+                    )
+                urls.append(image_url)
+            body = {"model": model_id, "prompt": prompt}
+            if len(urls) == 1:
+                body["image"] = {"url": urls[0]}
+            else:
+                body["images"] = [{"url": url} for url in urls]
+            if n is not None:
+                body["n"] = n
+        body.update(options)
+        _validate_size(custom_id, body, limits)
+        built.append(BuiltRequest(body=body, custom_id=custom_id, endpoint="/v1/images/edits"))
+    return built
+
+
+def build_moderation_bodies(
+    provider: BatchProvider,
+    model_id: str,
+    requests: Sequence[Request],
+    limits: BatchLimits | None = None,
+    *,
+    strict: bool = False,
+) -> list[BuiltRequest]:
+    if provider not in _MODERATION_PROVIDERS:
+        raise UnsupportedProviderError(
+            provider.value,
+            f'batchwork: provider "{provider.value}" does not offer batch moderation. '
+            "Moderations are supported for: openai, mistral.",
+        )
+    validate_request_count(requests, limits)
+    built: list[BuiltRequest] = []
+    for custom_id, request in _assigned(requests):
+        options = (
+            _strict_options(request, provider) if strict else _provider_options(request, provider)
+        )
+        value = request.get("value")
+        raw_urls = request.get("image_urls", request.get("imageUrls"))
+        image_urls = (
+            [url for url in raw_urls if isinstance(url, str)]
+            if isinstance(raw_urls, Sequence) and not isinstance(raw_urls, str)
+            else []
+        )
+        if value is None and not image_urls:
+            raise BatchworkError(
+                f'batchwork: moderation request "{custom_id}" needs `value` or `imageUrls`.'
+            )
+        if provider is BatchProvider.OPENAI:
+            if not image_urls and isinstance(value, str):
+                input_value: object = value
+            else:
+                parts: list[object] = []
+                if value is not None:
+                    parts.append({"type": "text", "text": value})
+                parts.extend({"type": "image_url", "image_url": {"url": url}} for url in image_urls)
+                input_value = parts
+            body: dict[str, object] = {"input": input_value, "model": model_id}
+        else:
+            if image_urls:
+                raise BatchworkError(
+                    f'batchwork: moderation request "{custom_id}" has `imageUrls`, but '
+                    "Mistral moderation is text-only."
+                )
+            # `model` is included for uniformity; the Mistral adapter strips it
+            # from each line and sets it on the job instead.
+            body = dict[str, object](
+                {"input": value if isinstance(value, str) else "", "model": model_id}
+            )
+        body.update(options)
+        _validate_size(custom_id, body, limits)
+        built.append(BuiltRequest(body=body, custom_id=custom_id, endpoint="/v1/moderations"))
+    return built
+
+
+def _audio_bodies(
+    provider: BatchProvider,
+    model_id: str,
+    requests: Sequence[Request],
+    defaults: Request | None,
+    endpoint: str,
+    supported: frozenset[BatchProvider],
+    unsupported: UnsupportedProviderError,
+    limits: BatchLimits | None,
+    *,
+    transcription: bool,
+    strict: bool,
+) -> list[BuiltRequest]:
+    if provider not in supported:
+        raise unsupported
+    validate_request_count(requests, limits)
+    base = _mapping(defaults)
+    built: list[BuiltRequest] = []
+    for custom_id, request in _assigned(requests):
+        item = _merge_item(base, request, provider)
+        options = _strict_options(item, provider) if strict else _provider_options(item, provider)
+        audio_url = item.get("audio_url", item.get("audioUrl"))
+        if not isinstance(audio_url, str):
+            raise BatchworkError("batchwork: audio request audioUrl must be a string.")
+        if provider is BatchProvider.GROQ:
+            body: dict[str, object] = {"model": model_id, "url": audio_url}
+        elif provider is BatchProvider.MISTRAL:
+            # `model` is included for uniformity; the Mistral adapter strips it
+            # from each line and sets it on the job instead.
+            body = dict[str, object]({"file_url": audio_url, "model": model_id})
+        else:
+            body = dict[str, object]({"file": audio_url, "model": model_id})
+        if transcription:
+            language = item.get("language")
+            if language is not None:
+                body["language"] = language
+        granularities = item.get("timestamp_granularities", item.get("timestampGranularities"))
+        if granularities is not None:
+            if provider in (BatchProvider.GROQ, BatchProvider.TOGETHER):
+                body["response_format"] = "verbose_json"
+            body["timestamp_granularities"] = granularities
+        body.update(options)
+        _validate_size(custom_id, body, limits)
+        built.append(BuiltRequest(body=body, custom_id=custom_id, endpoint=endpoint))
+    return built
+
+
+def build_transcription_bodies(
+    provider: BatchProvider,
+    model_id: str,
+    requests: Sequence[Request],
+    defaults: Request | None = None,
+    limits: BatchLimits | None = None,
+    *,
+    strict: bool = False,
+) -> list[BuiltRequest]:
+    return _audio_bodies(
+        provider,
+        model_id,
+        requests,
+        defaults,
+        "/v1/audio/transcriptions",
+        _TRANSCRIPTION_PROVIDERS,
+        UnsupportedProviderError(
+            provider.value,
+            f'batchwork: provider "{provider.value}" does not offer batch transcription. '
+            "Transcriptions are supported for: groq, mistral, together.",
+        ),
+        limits,
+        transcription=True,
+        strict=strict,
+    )
+
+
+def build_translation_bodies(
+    provider: BatchProvider,
+    model_id: str,
+    requests: Sequence[Request],
+    defaults: Request | None = None,
+    limits: BatchLimits | None = None,
+    *,
+    strict: bool = False,
+) -> list[BuiltRequest]:
+    return _audio_bodies(
+        provider,
+        model_id,
+        requests,
+        defaults,
+        "/v1/audio/translations",
+        _TRANSLATION_PROVIDERS,
+        UnsupportedProviderError(
+            provider.value,
+            f'batchwork: provider "{provider.value}" does not offer batch translation. '
+            "Translations are supported for: groq, together.",
+        ),
+        limits,
+        transcription=False,
+        strict=strict,
+    )
+
+
+def _video_reference_images(custom_id: str, value: object) -> list[dict[str, object]]:
+    if (
+        not isinstance(value, Sequence)
+        or isinstance(value, str)
+        or not (1 <= len(value) <= 7)
+        or not all(isinstance(url, str) and url for url in value)
+    ):
+        raise BatchworkError(
+            f'batchwork: video request "{custom_id}" requires '
+            "`providerOptions.xai.referenceImageUrls` with 1 to 7 non-empty URLs."
+        )
+    return [{"url": url} for url in value]
+
+
+def build_video_bodies(
+    provider: BatchProvider,
+    model_id: str,
+    requests: Sequence[Request],
+    defaults: Request | None = None,
+    limits: BatchLimits | None = None,
+    *,
+    strict: bool = False,
+) -> list[BuiltRequest]:
+    if provider not in _VIDEO_PROVIDERS:
+        raise UnsupportedProviderError(
+            provider.value,
+            f'batchwork: provider "{provider.value}" does not offer batch video '
+            "generation. Videos are supported for: xai.",
+        )
+    validate_request_count(requests, limits)
+    base = _mapping(defaults)
+    built: list[BuiltRequest] = []
+    for custom_id, request in _assigned(requests):
+        item = _merge_item(base, request, provider)
+        options = _strict_options(item, provider) if strict else _provider_options(item, provider)
+        prompt = item.get("prompt")
+        if not isinstance(prompt, str):
+            raise BatchworkError("batchwork: video request prompt must be a string.")
+        mode = options.get("mode")
+        video_url = options.get("videoUrl")
+        reference_urls = options.get("referenceImageUrls")
+        if mode is None:
+            if video_url is not None:
+                mode = "edit-video"
+            elif reference_urls is not None:
+                mode = "reference-to-video"
+            else:
+                mode = "generation"
+        if mode not in ("generation", "edit-video", "extend-video", "reference-to-video"):
+            raise _UnsupportedSettingError(
+                f'batchwork: provider option "mode" must be "edit-video", "extend-video", '
+                f'or "reference-to-video", got {mode!r}.'
+            )
+        is_edit = mode == "edit-video"
+        is_extend = mode == "extend-video"
+        is_reference = mode == "reference-to-video"
+        duration = item.get("duration")
+        aspect_ratio = item.get("aspect_ratio", item.get("aspectRatio"))
+        resolution = item.get("resolution")
+        if is_edit and duration is not None:
+            raise _UnsupportedSettingError(
+                f'batchwork: video request "{custom_id}" sets `duration`, but xAI video '
+                "editing does not support custom duration."
+            )
+        if (is_edit or is_extend) and aspect_ratio is not None:
+            raise _UnsupportedSettingError(
+                f'batchwork: video request "{custom_id}" sets `aspectRatio`, but xAI '
+                "video edits and extensions do not support custom aspect ratio."
+            )
+        if (is_edit or is_extend) and (resolution is not None or options.get("resolution")):
+            raise _UnsupportedSettingError(
+                f'batchwork: video request "{custom_id}" sets `resolution`, but xAI '
+                "video edits and extensions do not support custom resolution."
+            )
+        body: dict[str, object] = {"model": model_id, "prompt": prompt}
+        if not is_edit and duration is not None:
+            body["duration"] = duration
+        if not (is_edit or is_extend):
+            if aspect_ratio is not None:
+                body["aspect_ratio"] = aspect_ratio
+            option_resolution = options.get("resolution")
+            if resolution is not None and option_resolution is not None:
+                raise _OptionConflictError(
+                    'batchwork: canonical setting "resolution" conflicts with provider '
+                    'option "resolution".'
+                )
+            if option_resolution is not None:
+                if option_resolution not in ("480p", "720p"):
+                    raise _ProviderOptionError(
+                        'batchwork: provider option "resolution" must be "480p" or "720p".'
+                    )
+                body["resolution"] = option_resolution
+            elif resolution is not None:
+                mapped = _VIDEO_RESOLUTION_MAP.get(str(resolution))
+                if mapped is None:
+                    raise _UnsupportedSettingError(
+                        f'batchwork: unrecognized resolution "{resolution}". Use '
+                        'providerOptions.xai.resolution with "480p" or "720p" instead.'
+                    )
+                body["resolution"] = mapped
+        if is_edit or is_extend:
+            if not isinstance(video_url, str) or not video_url:
+                raise BatchworkError(
+                    f'batchwork: video request "{custom_id}" requires '
+                    "`providerOptions.xai.videoUrl` for xAI video edits and extensions."
+                )
+            body["video"] = {"url": video_url}
+        if is_reference:
+            body["reference_images"] = _video_reference_images(custom_id, reference_urls)
+        image_url = options.get("imageUrl")
+        if isinstance(image_url, str) and image_url:
+            body["image"] = {"url": image_url}
+        for key, value in options.items():
+            if key not in _VIDEO_OPTION_KEYS:
+                body[key] = value
+        _validate_size(custom_id, body, limits)
+        endpoint = (
+            "/v1/videos/edits"
+            if is_edit
+            else "/v1/videos/extensions"
+            if is_extend
+            else "/v1/videos/generations"
+        )
         built.append(BuiltRequest(body=body, custom_id=custom_id, endpoint=endpoint))
     return built
 

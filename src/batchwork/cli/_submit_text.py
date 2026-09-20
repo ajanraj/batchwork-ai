@@ -11,6 +11,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal, cast
 
 import click
 from pydantic import TypeAdapter, ValidationError
@@ -20,7 +21,12 @@ from batchwork._text_validation import _text_endpoint_kind
 from batchwork.body import (
     build_embedding_bodies,
     build_image_bodies,
+    build_image_edit_bodies,
+    build_moderation_bodies,
     build_text_bodies,
+    build_transcription_bodies,
+    build_translation_bodies,
+    build_video_bodies,
     validate_request_count,
 )
 from batchwork.client import Batchwork
@@ -39,8 +45,12 @@ from batchwork.types import (
     BatchDefaults,
     BatchEmbeddingDefaults,
     BatchImageDefaults,
+    BatchImageEditDefaults,
     BatchLimits,
     BatchProvider,
+    BatchTranscriptionDefaults,
+    BatchTranslationDefaults,
+    BatchVideoDefaults,
     JsonValue,
     ModelSpec,
     ProviderOptions,
@@ -77,7 +87,16 @@ from ._failures import (
     provider_failure,
 )
 from ._human import human_error, human_job
-from ._input import load_embedding_requests, load_image_requests, load_text_requests
+from ._input import (
+    load_embedding_requests,
+    load_image_edit_requests,
+    load_image_requests,
+    load_moderation_requests,
+    load_text_requests,
+    load_transcription_requests,
+    load_translation_requests,
+    load_video_requests,
+)
 from ._registry import RegistryRoute, insert_job
 from ._state import OutputMode, RootOptions
 from ._volume import WorkloadVolume, require_large_batch_authorization
@@ -166,7 +185,104 @@ class SubmitImageOptions:
     size: str | None
 
 
-_CommonSubmitOptions = SubmitTextOptions | SubmitEmbeddingOptions | SubmitImageOptions
+@dataclass(frozen=True, slots=True)
+class SubmitImageEditOptions:
+    source: Path
+    model: str | None
+    input_format: str | None
+    name: str | None
+    batch_metadata: Sequence[str]
+    provider_options: str | None
+    provider_options_file: Path | None
+    allow_large_batch: bool
+    base_url: str | None
+    api_key_env: str | None
+    header: Sequence[str]
+    header_env: Sequence[str]
+    n: int | None
+    size: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class SubmitModerationOptions:
+    source: Path
+    model: str | None
+    input_format: str | None
+    name: str | None
+    batch_metadata: Sequence[str]
+    provider_options: str | None
+    provider_options_file: Path | None
+    allow_large_batch: bool
+    base_url: str | None
+    api_key_env: str | None
+    header: Sequence[str]
+    header_env: Sequence[str]
+
+
+@dataclass(frozen=True, slots=True)
+class SubmitTranscriptionOptions:
+    source: Path
+    model: str | None
+    input_format: str | None
+    name: str | None
+    batch_metadata: Sequence[str]
+    provider_options: str | None
+    provider_options_file: Path | None
+    allow_large_batch: bool
+    base_url: str | None
+    api_key_env: str | None
+    header: Sequence[str]
+    header_env: Sequence[str]
+    language: str | None
+    timestamp_granularity: Sequence[str]
+
+
+@dataclass(frozen=True, slots=True)
+class SubmitTranslationOptions:
+    source: Path
+    model: str | None
+    input_format: str | None
+    name: str | None
+    batch_metadata: Sequence[str]
+    provider_options: str | None
+    provider_options_file: Path | None
+    allow_large_batch: bool
+    base_url: str | None
+    api_key_env: str | None
+    header: Sequence[str]
+    header_env: Sequence[str]
+    timestamp_granularity: Sequence[str]
+
+
+@dataclass(frozen=True, slots=True)
+class SubmitVideoOptions:
+    source: Path
+    model: str | None
+    input_format: str | None
+    name: str | None
+    batch_metadata: Sequence[str]
+    provider_options: str | None
+    provider_options_file: Path | None
+    allow_large_batch: bool
+    base_url: str | None
+    api_key_env: str | None
+    header: Sequence[str]
+    header_env: Sequence[str]
+    aspect_ratio: str | None
+    duration: int | None
+    resolution: str | None
+
+
+_CommonSubmitOptions = (
+    SubmitTextOptions
+    | SubmitEmbeddingOptions
+    | SubmitImageOptions
+    | SubmitImageEditOptions
+    | SubmitModerationOptions
+    | SubmitTranscriptionOptions
+    | SubmitTranslationOptions
+    | SubmitVideoOptions
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -898,6 +1014,498 @@ async def submit_images(
         prepared=prepared,
         job=job,
         modality="images",
+    )
+
+
+def _timestamp_granularities(values: Sequence[str]) -> list[Literal["segment", "word"]] | None:
+    if not values:
+        return None
+    granularities: list[Literal["segment", "word"]] = []
+    for value in values:
+        if value not in {"segment", "word"}:
+            raise _usage('--timestamp-granularity must be "segment" or "word".')
+        granularities.append(cast("Literal['segment', 'word']", value))
+    return granularities
+
+
+async def submit_image_edits(
+    root: RootOptions,
+    options: SubmitImageEditOptions,
+) -> SubmissionResult:
+    """Validate, submit, and durably identify one image-edit batch."""
+    prepared = _prepare_submission(
+        root,
+        options,
+        modality="image-edits",
+        endpoint=None,
+    )
+    spec = prepared.spec
+    route = prepared.route
+    requests = load_image_edit_requests(
+        options.source,
+        options.input_format,
+        stdin=click.get_binary_stream("stdin") if options.source == Path("-") else None,
+    )
+    try:
+        defaults = BatchImageEditDefaults(
+            n=options.n if options.n is not None else 1,
+            provider_options=_provider_options(
+                spec.provider, options.provider_options, options.provider_options_file
+            ),
+            size=options.size,
+        )
+    except ValidationError as error:
+        raise _usage(
+            f"Invalid image edit defaults: {error.errors(include_url=False)[0]['msg']}."
+        ) from error
+    limits = BatchLimits()
+    try:
+        validate_request_count(requests, limits)
+        built = build_image_edit_bodies(
+            spec.provider,
+            spec.model_id,
+            requests,
+            defaults,
+            limits,
+            strict=True,
+        )
+    except _ProviderOptionError as error:
+        raise CliUsageError(str(error), code="provider_option_invalid") from error
+    except _OptionConflictError as error:
+        raise CliUsageError(str(error), code="option_conflict") from error
+    except _UnsupportedSettingError as error:
+        raise CliUsageError(str(error), code="unsupported_setting") from error
+    except _LimitExceededError as error:
+        raise CliUsageError(str(error), code="hard_limit_exceeded") from error
+    except (BatchworkError, ValueError) as error:
+        raise _usage(str(error)) from error
+    requested_images = sum(
+        request.n if request.n is not None else defaults.n for request in requests
+    )
+    require_large_batch_authorization(
+        WorkloadVolume(requests=len(built), generated_images=requested_images),
+        authorized=options.allow_large_batch,
+    )
+
+    def validate_upload_size(size: int) -> None:
+        require_large_batch_authorization(
+            WorkloadVolume(upload_bytes=size, generated_images=requested_images),
+            authorized=options.allow_large_batch,
+        )
+
+    submission_context = FailureContext(
+        operation="submit",
+        provider=spec.provider,
+        routing_fingerprint=route.registry.fingerprint,
+        profile=prepared.profile_name,
+    )
+    media_base_path = Path.cwd() if options.source == Path("-") else options.source.resolve().parent
+
+    async def submit() -> BatchJob:
+        async with Batchwork(
+            media_resolver=DefaultMediaResolver(base_path=media_base_path)
+        ) as client:
+            return await client._submit_image_edit_batch(
+                model=spec,
+                requests=requests,
+                defaults=defaults,
+                metadata=_metadata(options.batch_metadata),
+                limits=limits,
+                api_key=route.api_key,
+                base_url=route.base_url,
+                headers=route.headers,
+                validate_upload=validate_upload_size,
+            )
+
+    job = await _submit_to_provider(
+        submit,
+        submission_context,
+        input_errors=(MediaResolutionError,),
+    )
+    return _register_submission(
+        root,
+        name=options.name,
+        prepared=prepared,
+        job=job,
+        modality="image-edits",
+    )
+
+
+async def submit_moderations(
+    root: RootOptions,
+    options: SubmitModerationOptions,
+) -> SubmissionResult:
+    """Validate, submit, and durably identify one moderation batch."""
+    prepared = _prepare_submission(
+        root,
+        options,
+        modality="moderations",
+        endpoint=None,
+    )
+    spec = prepared.spec
+    route = prepared.route
+    requests = load_moderation_requests(
+        options.source,
+        options.input_format,
+        stdin=click.get_binary_stream("stdin") if options.source == Path("-") else None,
+    )
+    provider_options = _provider_options(
+        spec.provider, options.provider_options, options.provider_options_file
+    )
+    if provider_options is not None:
+        requests = [
+            request.model_copy(
+                update={
+                    "provider_options": {
+                        **(request.provider_options or {}),
+                        spec.provider.value: {
+                            **provider_options.get(spec.provider.value, {}),
+                            **(request.provider_options or {}).get(spec.provider.value, {}),
+                        },
+                    }
+                }
+            )
+            for request in requests
+        ]
+    limits = BatchLimits()
+    try:
+        validate_request_count(requests, limits)
+        built = build_moderation_bodies(
+            spec.provider,
+            spec.model_id,
+            requests,
+            limits,
+            strict=True,
+        )
+    except _ProviderOptionError as error:
+        raise CliUsageError(str(error), code="provider_option_invalid") from error
+    except _OptionConflictError as error:
+        raise CliUsageError(str(error), code="option_conflict") from error
+    except _UnsupportedSettingError as error:
+        raise CliUsageError(str(error), code="unsupported_setting") from error
+    except (BatchworkError, ValueError) as error:
+        raise _usage(str(error)) from error
+    require_large_batch_authorization(
+        WorkloadVolume(requests=len(built)), authorized=options.allow_large_batch
+    )
+
+    def validate_upload_size(size: int) -> None:
+        require_large_batch_authorization(
+            WorkloadVolume(upload_bytes=size), authorized=options.allow_large_batch
+        )
+
+    submission_context = FailureContext(
+        operation="submit",
+        provider=spec.provider,
+        routing_fingerprint=route.registry.fingerprint,
+        profile=prepared.profile_name,
+    )
+
+    async def submit() -> BatchJob:
+        async with Batchwork() as client:
+            return await client._submit_moderation_batch(
+                model=spec,
+                requests=requests,
+                metadata=_metadata(options.batch_metadata),
+                limits=limits,
+                api_key=route.api_key,
+                base_url=route.base_url,
+                headers=route.headers,
+                validate_upload=validate_upload_size,
+            )
+
+    job = await _submit_to_provider(submit, submission_context)
+    return _register_submission(
+        root,
+        name=options.name,
+        prepared=prepared,
+        job=job,
+        modality="moderations",
+    )
+
+
+async def submit_transcriptions(
+    root: RootOptions,
+    options: SubmitTranscriptionOptions,
+) -> SubmissionResult:
+    """Validate, submit, and durably identify one transcription batch."""
+    prepared = _prepare_submission(
+        root,
+        options,
+        modality="transcriptions",
+        endpoint=None,
+    )
+    spec = prepared.spec
+    route = prepared.route
+    requests = load_transcription_requests(
+        options.source,
+        options.input_format,
+        stdin=click.get_binary_stream("stdin") if options.source == Path("-") else None,
+    )
+    try:
+        defaults = BatchTranscriptionDefaults(
+            language=options.language,
+            provider_options=_provider_options(
+                spec.provider, options.provider_options, options.provider_options_file
+            ),
+            timestamp_granularities=_timestamp_granularities(options.timestamp_granularity),
+        )
+    except ValidationError as error:
+        raise _usage(
+            f"Invalid transcription defaults: {error.errors(include_url=False)[0]['msg']}."
+        ) from error
+    limits = BatchLimits()
+    try:
+        validate_request_count(requests, limits)
+        built = build_transcription_bodies(
+            spec.provider,
+            spec.model_id,
+            requests,
+            defaults,
+            limits,
+            strict=True,
+        )
+    except _ProviderOptionError as error:
+        raise CliUsageError(str(error), code="provider_option_invalid") from error
+    except _OptionConflictError as error:
+        raise CliUsageError(str(error), code="option_conflict") from error
+    except _UnsupportedSettingError as error:
+        raise CliUsageError(str(error), code="unsupported_setting") from error
+    except (BatchworkError, ValueError) as error:
+        raise _usage(str(error)) from error
+    require_large_batch_authorization(
+        WorkloadVolume(requests=len(built)), authorized=options.allow_large_batch
+    )
+
+    def validate_upload_size(size: int) -> None:
+        require_large_batch_authorization(
+            WorkloadVolume(upload_bytes=size), authorized=options.allow_large_batch
+        )
+
+    submission_context = FailureContext(
+        operation="submit",
+        provider=spec.provider,
+        routing_fingerprint=route.registry.fingerprint,
+        profile=prepared.profile_name,
+    )
+    media_base_path = Path.cwd() if options.source == Path("-") else options.source.resolve().parent
+
+    async def submit() -> BatchJob:
+        async with Batchwork(
+            media_resolver=DefaultMediaResolver(base_path=media_base_path)
+        ) as client:
+            return await client._submit_transcription_batch(
+                model=spec,
+                requests=requests,
+                defaults=defaults,
+                metadata=_metadata(options.batch_metadata),
+                limits=limits,
+                api_key=route.api_key,
+                base_url=route.base_url,
+                headers=route.headers,
+                validate_upload=validate_upload_size,
+            )
+
+    job = await _submit_to_provider(
+        submit,
+        submission_context,
+        input_errors=(MediaResolutionError,),
+    )
+    return _register_submission(
+        root,
+        name=options.name,
+        prepared=prepared,
+        job=job,
+        modality="transcriptions",
+    )
+
+
+async def submit_translations(
+    root: RootOptions,
+    options: SubmitTranslationOptions,
+) -> SubmissionResult:
+    """Validate, submit, and durably identify one translation batch."""
+    prepared = _prepare_submission(
+        root,
+        options,
+        modality="translations",
+        endpoint=None,
+    )
+    spec = prepared.spec
+    route = prepared.route
+    requests = load_translation_requests(
+        options.source,
+        options.input_format,
+        stdin=click.get_binary_stream("stdin") if options.source == Path("-") else None,
+    )
+    try:
+        defaults = BatchTranslationDefaults(
+            provider_options=_provider_options(
+                spec.provider, options.provider_options, options.provider_options_file
+            ),
+            timestamp_granularities=_timestamp_granularities(options.timestamp_granularity),
+        )
+    except ValidationError as error:
+        raise _usage(
+            f"Invalid translation defaults: {error.errors(include_url=False)[0]['msg']}."
+        ) from error
+    limits = BatchLimits()
+    try:
+        validate_request_count(requests, limits)
+        built = build_translation_bodies(
+            spec.provider,
+            spec.model_id,
+            requests,
+            defaults,
+            limits,
+            strict=True,
+        )
+    except _ProviderOptionError as error:
+        raise CliUsageError(str(error), code="provider_option_invalid") from error
+    except _OptionConflictError as error:
+        raise CliUsageError(str(error), code="option_conflict") from error
+    except _UnsupportedSettingError as error:
+        raise CliUsageError(str(error), code="unsupported_setting") from error
+    except (BatchworkError, ValueError) as error:
+        raise _usage(str(error)) from error
+    require_large_batch_authorization(
+        WorkloadVolume(requests=len(built)), authorized=options.allow_large_batch
+    )
+
+    def validate_upload_size(size: int) -> None:
+        require_large_batch_authorization(
+            WorkloadVolume(upload_bytes=size), authorized=options.allow_large_batch
+        )
+
+    submission_context = FailureContext(
+        operation="submit",
+        provider=spec.provider,
+        routing_fingerprint=route.registry.fingerprint,
+        profile=prepared.profile_name,
+    )
+    media_base_path = Path.cwd() if options.source == Path("-") else options.source.resolve().parent
+
+    async def submit() -> BatchJob:
+        async with Batchwork(
+            media_resolver=DefaultMediaResolver(base_path=media_base_path)
+        ) as client:
+            return await client._submit_translation_batch(
+                model=spec,
+                requests=requests,
+                defaults=defaults,
+                metadata=_metadata(options.batch_metadata),
+                limits=limits,
+                api_key=route.api_key,
+                base_url=route.base_url,
+                headers=route.headers,
+                validate_upload=validate_upload_size,
+            )
+
+    job = await _submit_to_provider(
+        submit,
+        submission_context,
+        input_errors=(MediaResolutionError,),
+    )
+    return _register_submission(
+        root,
+        name=options.name,
+        prepared=prepared,
+        job=job,
+        modality="translations",
+    )
+
+
+async def submit_videos(
+    root: RootOptions,
+    options: SubmitVideoOptions,
+) -> SubmissionResult:
+    """Validate, submit, and durably identify one video-generation batch."""
+    prepared = _prepare_submission(
+        root,
+        options,
+        modality="videos",
+        endpoint=None,
+    )
+    spec = prepared.spec
+    route = prepared.route
+    requests = load_video_requests(
+        options.source,
+        options.input_format,
+        stdin=click.get_binary_stream("stdin") if options.source == Path("-") else None,
+    )
+    try:
+        defaults = BatchVideoDefaults(
+            aspect_ratio=options.aspect_ratio,
+            duration=options.duration,
+            provider_options=_provider_options(
+                spec.provider, options.provider_options, options.provider_options_file
+            ),
+            resolution=options.resolution,
+        )
+    except ValidationError as error:
+        raise _usage(
+            f"Invalid video defaults: {error.errors(include_url=False)[0]['msg']}."
+        ) from error
+    limits = BatchLimits()
+    try:
+        validate_request_count(requests, limits)
+        built = build_video_bodies(
+            spec.provider,
+            spec.model_id,
+            requests,
+            defaults,
+            limits,
+            strict=True,
+        )
+    except _ProviderOptionError as error:
+        raise CliUsageError(str(error), code="provider_option_invalid") from error
+    except _OptionConflictError as error:
+        raise CliUsageError(str(error), code="option_conflict") from error
+    except _UnsupportedSettingError as error:
+        raise CliUsageError(str(error), code="unsupported_setting") from error
+    except _LimitExceededError as error:
+        raise CliUsageError(str(error), code="hard_limit_exceeded") from error
+    except (BatchworkError, ValueError) as error:
+        raise _usage(str(error)) from error
+    require_large_batch_authorization(
+        WorkloadVolume(requests=len(built), generated_videos=len(requests)),
+        authorized=options.allow_large_batch,
+    )
+
+    def validate_upload_size(size: int) -> None:
+        require_large_batch_authorization(
+            WorkloadVolume(upload_bytes=size, generated_videos=len(requests)),
+            authorized=options.allow_large_batch,
+        )
+
+    submission_context = FailureContext(
+        operation="submit",
+        provider=spec.provider,
+        routing_fingerprint=route.registry.fingerprint,
+        profile=prepared.profile_name,
+    )
+
+    async def submit() -> BatchJob:
+        async with Batchwork() as client:
+            return await client._submit_video_batch(
+                model=spec,
+                requests=requests,
+                defaults=defaults,
+                metadata=_metadata(options.batch_metadata),
+                limits=limits,
+                api_key=route.api_key,
+                base_url=route.base_url,
+                headers=route.headers,
+                validate_upload=validate_upload_size,
+            )
+
+    job = await _submit_to_provider(submit, submission_context)
+    return _register_submission(
+        root,
+        name=options.name,
+        prepared=prepared,
+        job=job,
+        modality="videos",
     )
 
 

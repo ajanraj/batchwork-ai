@@ -206,6 +206,24 @@ def _result_line(
             lines.extend(f"  {path}" for path in paths)
         else:
             lines.append("  Not materialized; use --output-dir DIR to save images.")
+    elif item.videos is not None:
+        count = len(item.videos)
+        lines[0] += f"  {count} video{'s' if count != 1 else ''}"
+        for video in item.videos:
+            preview, video_truncated = safe_preview(
+                video.url,
+                sensitive_names=sensitive_names,
+                sensitive_values=sensitive_values,
+            )
+            truncated = truncated or video_truncated
+            lines.append(f"  {preview}")
+        lines.append("  Signed video URLs; expires ~1h after completion.")
+    elif item.moderation is not None:
+        if item.moderation.flagged:
+            count = sum(1 for flagged in item.moderation.categories.values() if flagged)
+            lines[0] += f"  flagged ({count} categories)"
+        else:
+            lines[0] += "  not flagged"
     elif item.text:
         preview, text_truncated = safe_preview(
             item.text,
@@ -215,6 +233,8 @@ def _result_line(
         )
         truncated = truncated or text_truncated
         lines.append(f"  {preview}")
+    if item.segments:
+        lines[0] += f"  {len(item.segments)} segments"
     if item.error is not None:
         preview, error_truncated = safe_preview(
             item.error.message,

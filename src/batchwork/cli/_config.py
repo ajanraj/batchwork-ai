@@ -19,7 +19,7 @@ from batchwork._base_url import normalize_base_url as normalize_core_base_url
 from batchwork.errors import BatchworkError
 from batchwork.types import BatchProvider, resolve_model
 
-from ._contract import KnownErrorCode
+from ._contract import MODALITIES, KnownErrorCode
 
 CONFIG_SCHEMA_VERSION: Literal[1] = 1
 PROFILE_ENV = "BATCHWORK_PROFILE"
@@ -30,6 +30,7 @@ SENSITIVE_HEADERS = frozenset(
 )
 API_KEY_ENV = {
     BatchProvider.ANTHROPIC: "ANTHROPIC_API_KEY",
+    BatchProvider.AZURE: "AZURE_API_KEY",
     BatchProvider.GOOGLE: "GOOGLE_GENERATIVE_AI_API_KEY",
     BatchProvider.GROQ: "GROQ_API_KEY",
     BatchProvider.MISTRAL: "MISTRAL_API_KEY",
@@ -219,7 +220,7 @@ def _profile(value: object, name: str) -> ProfileConfig:
     table = _mapping(value, label)
     _unknown_keys(table, {"models", "providers"}, label)
     models_table = _mapping(table.get("models", {}), f"{label}.models")
-    _unknown_keys(models_table, {"text", "embeddings", "images"}, f"{label}.models")
+    _unknown_keys(models_table, set(MODALITIES), f"{label}.models")
     models: dict[str, str] = {}
     for modality, value in models_table.items():
         model = _string(value, f"{label}.models.{modality}")

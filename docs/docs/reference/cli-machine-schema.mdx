@@ -42,6 +42,113 @@ Credential-free fixture: `tests/fixtures/cli-v1/job.json`.
 }
 ```
 
+### `job`
+
+Credential-free fixture: `tests/fixtures/cli-v1/job_videos.json`.
+
+{/* prettier-ignore */}
+```json
+{
+  "schema_version": 1,
+  "type": "job",
+  "job": {
+    "record_id": "bw_aaaabbbbccccddddeeeeffff00001111",
+    "name": "example-videos",
+    "provider": "azure",
+    "provider_job_id": "batch_azure_videos",
+    "provider_reference": "azure:batch_azure_videos",
+    "routing_fingerprint": "3333333333333333333333333333333333333333333333333333333333333333",
+    "modality": "videos",
+    "model": "azure/sora-2",
+    "status": "completed",
+    "request_counts": {
+      "total": 2,
+      "completed": 2,
+      "failed": 0
+    },
+    "registered_at": "2026-07-19T12:00:00Z",
+    "provider_created_at": "2026-07-19T12:00:00Z",
+    "completed_at": "2026-07-19T12:00:00Z",
+    "terminal_at": "2026-07-19T12:00:00Z",
+    "last_refreshed_at": "2026-07-19T12:00:00Z"
+  }
+}
+```
+
+### `result`
+
+Credential-free fixture: `tests/fixtures/cli-v1/result_moderation.json`.
+
+{/* prettier-ignore */}
+```json
+{
+  "schema_version": 1,
+  "type": "result",
+  "job": "bw_0123456789abcdef0123456789abcdef",
+  "result": {
+    "custom_id": "moderation-0",
+    "status": "succeeded",
+    "moderation": {
+      "flagged": true,
+      "categories": {
+        "violence": true
+      },
+      "category_scores": {
+        "violence": 0.97
+      }
+    }
+  }
+}
+```
+
+### `result`
+
+Credential-free fixture: `tests/fixtures/cli-v1/result_transcription.json`.
+
+{/* prettier-ignore */}
+```json
+{
+  "schema_version": 1,
+  "type": "result",
+  "job": "bw_0123456789abcdef0123456789abcdef",
+  "result": {
+    "custom_id": "transcription-0",
+    "status": "succeeded",
+    "segments": [
+      {
+        "text": "Hello world.",
+        "start_second": 0.0,
+        "end_second": 1.2
+      }
+    ],
+    "text": "Hello world."
+  }
+}
+```
+
+### `result`
+
+Credential-free fixture: `tests/fixtures/cli-v1/result_videos.json`.
+
+{/* prettier-ignore */}
+```json
+{
+  "schema_version": 1,
+  "type": "result",
+  "job": "bw_aaaabbbbccccddddeeeeffff00001111",
+  "result": {
+    "custom_id": "video-0",
+    "status": "succeeded",
+    "videos": [
+      {
+        "url": "https://example.com/video.mp4",
+        "duration_seconds": 8.0
+      }
+    ]
+  }
+}
+```
+
 ### `snapshot`
 
 Credential-free fixture: `tests/fixtures/cli-v1/snapshot.json`.

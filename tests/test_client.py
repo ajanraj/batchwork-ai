@@ -1,3 +1,4 @@
+import json
 from collections.abc import AsyncIterator, Mapping, Sequence
 
 import httpx
@@ -13,8 +14,10 @@ from batchwork.types import (
     BatchDefaults,
     BatchEmbeddingDefaults,
     BatchEmbeddingRequest,
+    BatchImageEditRequest,
     BatchImageRequest,
     BatchLimits,
+    BatchModerationRequest,
     BatchProvider,
     BatchRef,
     BatchRequest,
@@ -23,10 +26,15 @@ from batchwork.types import (
     BatchResultStatus,
     BatchSnapshot,
     BatchStatus,
+    BatchTranscriptionRequest,
+    BatchTranslationRequest,
+    BatchVideoRequest,
     FilePart,
     ImagePart,
+    ModelKind,
     ProviderCredentials,
     UserMessage,
+    resolve_model,
 )
 
 
@@ -724,3 +732,269 @@ async def test_get_batch_results_delegates_without_redundant_retrieve(monkeypatc
     assert adapter.result_calls == 1
     assert adapter.retrieve_calls == 0
     await client.aclose()
+
+
+def _openai_batch_handler(result_lines: list[dict[str, object]], prefix: str = "/v1"):
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == f"{prefix}/files" and request.method == "POST":
+            return httpx.Response(200, json={"id": "file-in"})
+        if path == f"{prefix}/batches" and request.method == "POST":
+            return httpx.Response(
+                200,
+                json={
+                    "id": "batch_1",
+                    "status": "completed",
+                    "output_file_id": "file-out",
+                    "request_counts": {"completed": 1, "failed": 0, "total": 1},
+                },
+            )
+        if path == f"{prefix}/batches/batch_1":
+            return httpx.Response(
+                200,
+                json={
+                    "id": "batch_1",
+                    "status": "completed",
+                    "output_file_id": "file-out",
+                    "request_counts": {"completed": 1, "failed": 0, "total": 1},
+                },
+            )
+        if path == f"{prefix}/files/file-out/content":
+            payload = "".join(
+                json.dumps(line, separators=(",", ":")) + "\n" for line in result_lines
+            )
+            return httpx.Response(200, text=payload)
+        raise AssertionError(f"unexpected request: {request.method} {request.url}")
+
+    return handler
+
+
+@pytest.mark.asyncio
+async def test_batch_image_edits_openai_end_to_end() -> None:
+    handler = _openai_batch_handler(
+        [
+            {
+                "custom_id": "edit-1",
+                "response": {
+                    "status_code": 200,
+                    "body": {"data": [{"b64_json": "aW1hZ2U="}]},
+                },
+            }
+        ]
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = Batchwork(http_client=http_client)
+        job = await client.batch_image_edits(
+            model="openai/gpt-image-1",
+            requests=[
+                BatchImageEditRequest(
+                    custom_id="edit-1",
+                    prompt="Make it blue.",
+                    images=[{"imageUrl": "https://a/one.png"}],
+                )
+            ],
+            api_key="secret",
+        )
+        results = [item async for item in job.results()]
+
+    assert results[0].custom_id == "edit-1"
+    assert results[0].images is not None
+    assert results[0].images[0].data == "aW1hZ2U="
+
+
+@pytest.mark.asyncio
+async def test_batch_moderations_openai_end_to_end() -> None:
+    handler = _openai_batch_handler(
+        [
+            {
+                "custom_id": "m1",
+                "response": {
+                    "status_code": 200,
+                    "body": {
+                        "results": [
+                            {
+                                "flagged": True,
+                                "categories": {"hate": True},
+                                "category_scores": {"hate": 0.98},
+                            }
+                        ]
+                    },
+                },
+            }
+        ]
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = Batchwork(http_client=http_client)
+        job = await client.batch_moderations(
+            model="openai/omni-moderation-latest",
+            requests=[BatchModerationRequest(custom_id="m1", value="bad text")],
+            api_key="secret",
+        )
+        results = [item async for item in job.results()]
+
+    assert results[0].moderation is not None
+    assert results[0].moderation.flagged is True
+    assert results[0].moderation.categories == {"hate": True}
+
+
+@pytest.mark.asyncio
+async def test_batch_transcriptions_groq_end_to_end() -> None:
+    captured: list[httpx.Request] = []
+    base_handler = _openai_batch_handler(
+        [
+            {
+                "custom_id": "t1",
+                "response": {
+                    "status_code": 200,
+                    "body": {
+                        "text": "hello world",
+                        "segments": [
+                            {"text": "hello", "start": 0.0, "end": 0.8},
+                            {"text": "world", "start": 0.8, "end": 1.6},
+                        ],
+                    },
+                },
+            }
+        ],
+        prefix="/openai/v1",
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return base_handler(request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = Batchwork(http_client=http_client)
+        job = await client.batch_transcriptions(
+            model="groq/whisper-large-v3",
+            requests=[
+                BatchTranscriptionRequest(
+                    custom_id="t1",
+                    audio_url="https://a/audio.mp3",
+                    timestamp_granularities=["segment"],
+                )
+            ],
+            api_key="secret",
+        )
+        results = [item async for item in job.results()]
+
+    assert results[0].text == "hello world"
+    assert results[0].segments is not None
+    assert results[0].segments[1].end_second == 1.6
+    assert b'"url":"/v1/audio/transcriptions"' in captured[0].content
+
+
+@pytest.mark.asyncio
+async def test_batch_translations_groq_end_to_end() -> None:
+    captured: list[httpx.Request] = []
+    base_handler = _openai_batch_handler(
+        [
+            {
+                "custom_id": "tr1",
+                "response": {"status_code": 200, "body": {"text": "translated"}},
+            }
+        ],
+        prefix="/openai/v1",
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return base_handler(request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = Batchwork(http_client=http_client)
+        job = await client.batch_translations(
+            model="groq/whisper-large-v3",
+            requests=[BatchTranslationRequest(custom_id="tr1", audio_url="https://a/audio.mp3")],
+            api_key="secret",
+        )
+        results = [item async for item in job.results()]
+
+    assert results[0].text == "translated"
+    assert b'"url":"/v1/audio/translations"' in captured[0].content
+
+
+@pytest.mark.asyncio
+async def test_batch_videos_xai_end_to_end() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/v1/files":
+            return httpx.Response(200, json={"id": "file-in"})
+        if path == "/v1/batches" and request.method == "POST":
+            return httpx.Response(
+                200,
+                json={"batch_id": "batch_1", "state": {"num_requests": 1, "num_pending": 0}},
+            )
+        if path == "/v1/batches/batch_1/results":
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "batch_request_id": "v1",
+                            "batch_result": {
+                                "response": {
+                                    "video_get_video": {
+                                        "video": {
+                                            "url": "https://a/video.mp4",
+                                            "duration": 8.0,
+                                        }
+                                    }
+                                }
+                            },
+                        }
+                    ]
+                },
+            )
+        raise AssertionError(f"unexpected request: {request.method} {request.url}")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = Batchwork(http_client=http_client)
+        job = await client.batch_videos(
+            model="xai/grok-imagine-video",
+            requests=[BatchVideoRequest(custom_id="v1", prompt="A timelapse.")],
+            api_key="secret",
+        )
+        results = [item async for item in job.results()]
+
+    assert results[0].videos is not None
+    assert results[0].videos[0].url == "https://a/video.mp4"
+    assert results[0].videos[0].duration_seconds == 8.0
+    assert results[0].images is None
+
+
+@pytest.mark.asyncio
+async def test_batch_azure_end_to_end() -> None:
+    handler = _openai_batch_handler(
+        [
+            {
+                "custom_id": "c1",
+                "response": {
+                    "status_code": 200,
+                    "body": {
+                        "choices": [{"message": {"content": "hi there"}}],
+                    },
+                },
+            }
+        ],
+        prefix="/openai/v1",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = Batchwork(http_client=http_client)
+        job = await client.batch(
+            model="azure/gpt-4o-batch",
+            requests=[BatchRequest(custom_id="c1", prompt="hello")],
+            api_key="secret",
+            base_url="https://r.openai.azure.com",
+        )
+        results = [item async for item in job.results()]
+
+    assert job.provider == BatchProvider.AZURE
+    assert results[0].text == "hi there"
+
+
+def test_resolve_model_routes_azure_to_chat() -> None:
+    spec = resolve_model("azure/gpt-4o-batch")
+    assert spec.provider == BatchProvider.AZURE
+    assert spec.model_id == "gpt-4o-batch"
+    assert spec.kind == ModelKind.CHAT

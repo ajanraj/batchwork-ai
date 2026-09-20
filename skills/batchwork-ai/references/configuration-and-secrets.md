@@ -26,7 +26,8 @@ configuration cannot redirect them.
 TOML uses `schema_version = 1`, optional `default_profile`, and named profiles. Profiles may
 contain:
 
-- `models.text`, `models.embeddings`, and `models.images`;
+- `models.text`, `models.embeddings`, `models.images`, `models.image-edits`,
+  `models.moderations`, `models.transcriptions`, `models.translations`, and `models.videos`;
 - per-provider `api_key_env`;
 - per-provider `base_url`;
 - non-secret literal `headers`;
@@ -46,7 +47,12 @@ rejected; unknown secret-bearing headers must also use `header_env`.
 Credential-variable selection is explicit flag, selected profile, standard provider variable,
 then provider default behavior. A selected variable name that is missing or empty is an error,
 not permission to fall through. Google checks `GOOGLE_GENERATIVE_AI_API_KEY` before
-`GEMINI_API_KEY`.
+`GEMINI_API_KEY`. Azure checks `AZURE_API_KEY` before `AZURE_OPENAI_API_KEY` and sends the key
+in an `api-key` header rather than a bearer token.
+
+Azure also requires a resource endpoint: `AZURE_RESOURCE_NAME` (resolving to
+`https://NAME.openai.azure.com/openai/v1`) or an explicit `--base-url`/profile `base_url`.
+The `azure` provider supports text batches only and reads `provider_options` under `openai`.
 
 ## Endpoint trust
 

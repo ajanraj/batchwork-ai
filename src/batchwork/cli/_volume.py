@@ -8,6 +8,7 @@ from batchwork._limits import (
     LARGE_BATCH_IMAGES,
     LARGE_BATCH_REQUESTS,
     LARGE_BATCH_UPLOAD_BYTES,
+    LARGE_BATCH_VIDEOS,
 )
 
 from ._failures import CliUsageError
@@ -18,6 +19,7 @@ class WorkloadVolume:
     requests: int = 0
     upload_bytes: int = 0
     generated_images: int = 0
+    generated_videos: int = 0
 
 
 def require_large_batch_authorization(volume: WorkloadVolume, *, authorized: bool) -> None:
@@ -27,6 +29,7 @@ def require_large_batch_authorization(volume: WorkloadVolume, *, authorized: boo
         (volume.requests, LARGE_BATCH_REQUESTS, "requests", "request"),
         (volume.upload_bytes, LARGE_BATCH_UPLOAD_BYTES, "serialized provider upload", "byte"),
         (volume.generated_images, LARGE_BATCH_IMAGES, "requested generated images", "image"),
+        (volume.generated_videos, LARGE_BATCH_VIDEOS, "requested generated videos", "video"),
     )
     for actual, maximum, label, unit in measurements:
         if actual > maximum:

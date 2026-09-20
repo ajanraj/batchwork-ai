@@ -15,10 +15,20 @@ Global controls are `--config`, `--registry`, `--profile`, `--human`, `--json`, 
 batchwork submit text SOURCE --model PROVIDER/MODEL
 batchwork submit embeddings SOURCE --model PROVIDER/MODEL
 batchwork submit images SOURCE --model PROVIDER/MODEL
+batchwork submit image-edits SOURCE --model PROVIDER/MODEL
+batchwork submit moderations SOURCE --model PROVIDER/MODEL
+batchwork submit transcriptions SOURCE --model PROVIDER/MODEL
+batchwork submit translations SOURCE --model PROVIDER/MODEL
+batchwork submit videos SOURCE --model PROVIDER/MODEL
 
 batchwork run text SOURCE --model PROVIDER/MODEL
 batchwork run embeddings SOURCE --model PROVIDER/MODEL
 batchwork run images SOURCE --model PROVIDER/MODEL
+batchwork run image-edits SOURCE --model PROVIDER/MODEL
+batchwork run moderations SOURCE --model PROVIDER/MODEL
+batchwork run transcriptions SOURCE --model PROVIDER/MODEL
+batchwork run translations SOURCE --model PROVIDER/MODEL
+batchwork run videos SOURCE --model PROVIDER/MODEL
 ```
 
 `submit` returns after provider acceptance and local registration. `run` is transparent
@@ -26,7 +36,8 @@ batchwork run images SOURCE --model PROVIDER/MODEL
 signal leaves remote work running.
 
 Use `--timeout 30m` and a positive `--poll-interval` only on `run` or `wait`. The default wait
-is unlimited. `--output-dir` is valid only for image `run` and image `results`.
+is unlimited. `--output-dir` is valid only for image `run` and image `results`; video results
+are signed URLs expiring about one hour after completion and are never materialized.
 
 ## Lifecycle
 
@@ -60,7 +71,8 @@ credential variable, or endpoint.
 
 Direct operations bypass registry lookup and mutation. `--save` adopts a direct job only after
 a successful provider operation; it and optional `--name` require explicit authorization.
-For direct image adoption use `--modality images`.
+For direct adoption pass the matching `--modality` (for example `--modality images` or
+`--modality videos`).
 
 Local selectors use their persisted immutable routing descriptor. A root profile is a
 compatibility check, not permission to reroute. On mismatch, use a direct reference and, if

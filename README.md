@@ -2,10 +2,10 @@
 
 ![Batchwork — one typed API for provider-native AI batch jobs](docs/public/og-image.png)
 
-Unified async batch API for OpenAI, Anthropic, Google Gemini, Groq, Mistral, Together AI, and xAI. Providers price eligible batch requests up to 50% below standard synchronous calls, and Batchwork gives you that pricing through one typed Python interface and one CLI. It handles provider-specific serialization, submission, polling, and result parsing so you do not have to. Pricing and eligibility remain provider- and model-specific.
+Unified async batch API for OpenAI, Azure OpenAI, Anthropic, Google Gemini, Groq, Mistral, Together AI, and xAI. Providers price eligible batch requests up to 50% below standard synchronous calls, and Batchwork gives you that pricing through one typed Python interface and one CLI. It handles provider-specific serialization, submission, polling, and result parsing so you do not have to. Pricing and eligibility remain provider- and model-specific.
 
 - One typed API for provider-native batch jobs
-- Text, embedding, and image workloads
+- Text, embedding, image, image-edit, moderation, transcription, translation, and video workloads
 - Normalized jobs, results, usage, and errors
 - Messages, tools, structured content, and remote media
 - Polling, persistent stores, and signed webhooks
@@ -97,21 +97,38 @@ asyncio.run(main())
 
 Submitting returns a `BatchJob` immediately. Provider processing is asynchronous and may take minutes or, depending on the provider and workload, up to 24 hours.
 
+Beyond text, the same client covers seven more modalities — for example hosted-audio transcription:
+
+```python
+from batchwork import BatchTranscriptionRequest
+
+job = await client.batch_transcriptions(
+    model="groq/whisper-large-v3",
+    requests=[
+        BatchTranscriptionRequest(
+            custom_id="call-1",
+            audio_url="https://example.com/call-1.mp3",
+        )
+    ],
+)
+```
+
 Models use `provider/model` form. Results are correlated with requests through `custom_id`; provider output order is not guaranteed.
 
 ## Providers
 
 Output workloads supported by Batchwork:
 
-| Provider      | Text | Embeddings | Image generation |
-| ------------- | ---- | ---------- | ---------------- |
-| OpenAI        | Yes  | Yes        | Yes              |
-| Anthropic     | Yes  | No         | No               |
-| Google Gemini | Yes  | Yes        | Yes              |
-| Groq          | Yes  | No         | No               |
-| Mistral       | Yes  | Yes        | No               |
-| Together AI   | Yes  | No         | No               |
-| xAI           | Yes  | No         | Yes              |
+| Provider | Text | Embeddings | Image generation | Image edits | Moderation | Transcription | Translation | Video |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| OpenAI | Yes | Yes | Yes | Yes | Yes | No | No | No |
+| Azure OpenAI | Yes | No | No | No | No | No | No | No |
+| Anthropic | Yes | No | No | No | No | No | No | No |
+| Google Gemini | Yes | Yes | Yes | No | No | No | No | No |
+| Groq | Yes | No | No | No | No | Yes | Yes | No |
+| Mistral | Yes | Yes | No | No | Yes | Yes | No | No |
+| Together AI | Yes | No | No | No | No | Yes | Yes | No |
+| xAI | Yes | No | Yes | Yes | No | No | No | Yes |
 
 Image, PDF, text-file, and audio inputs for text requests vary separately from output modalities. Provider APIs may also impose model-specific limits. See the [provider overview](https://batchwork.ajanraj.com/docs/providers) for input support, submission transport, credentials, and restrictions.
 
@@ -133,7 +150,7 @@ The base package does not import or require `upstash-redis`.
 - [Configuration](https://batchwork.ajanraj.com/docs/configuration)
 - [Jobs](https://batchwork.ajanraj.com/docs/guides/jobs)
 - [Results](https://batchwork.ajanraj.com/docs/guides/results)
-- [Text, embeddings, and images](https://batchwork.ajanraj.com/docs/modalities/text)
+- [Text, embeddings, and other modalities](https://batchwork.ajanraj.com/docs/modalities/text)
 - [Provider overview](https://batchwork.ajanraj.com/docs/providers)
 - [Polling and webhooks](https://batchwork.ajanraj.com/docs/guides/server)
 - [Stores](https://batchwork.ajanraj.com/docs/guides/stores)

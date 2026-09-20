@@ -9,6 +9,7 @@ from batchwork.types import BatchProvider
 
 from .adapter import BatchAdapter
 from .anthropic import AnthropicAdapter
+from .azure import azure_adapter
 from .google import GoogleAdapter
 from .mistral import MistralAdapter
 from .openai_compatible import groq_adapter, openai_adapter, together_adapter
@@ -28,6 +29,8 @@ def get_adapter(
         raise UnsupportedProviderError(str(provider)) from error
     if resolved is BatchProvider.OPENAI:
         return openai_adapter(http_client)
+    if resolved is BatchProvider.AZURE:
+        return azure_adapter(http_client)
     if resolved is BatchProvider.ANTHROPIC:
         return AnthropicAdapter(http_client)
     if resolved is BatchProvider.GOOGLE:

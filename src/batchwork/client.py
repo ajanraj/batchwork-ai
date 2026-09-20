@@ -11,10 +11,17 @@ import httpx
 
 from ._limits import MAX_AGGREGATE_MEDIA_BYTES, MAX_DECODED_MEDIA_BYTES
 from .body import (
+    BuiltRequest,
     build_embedding_bodies,
     build_image_bodies,
+    build_image_edit_bodies,
+    build_moderation_bodies,
     build_text_bodies,
+    build_transcription_bodies,
+    build_translation_bodies,
+    build_video_bodies,
     validate_request_count,
+    wire_provider,
 )
 from .errors import BatchClosedError, BatchworkError, _LimitExceededError
 from .job import BatchJob
@@ -27,12 +34,21 @@ from .types import (
     BatchEmbeddingDefaults,
     BatchEmbeddingRequest,
     BatchImageDefaults,
+    BatchImageEditDefaults,
+    BatchImageEditRequest,
     BatchImageRequest,
     BatchLimits,
+    BatchModerationRequest,
     BatchProvider,
     BatchRef,
     BatchRequest,
     BatchResult,
+    BatchTranscriptionDefaults,
+    BatchTranscriptionRequest,
+    BatchTranslationDefaults,
+    BatchTranslationRequest,
+    BatchVideoDefaults,
+    BatchVideoRequest,
     ContentToolOutput,
     FilePart,
     ImagePart,
@@ -56,6 +72,7 @@ from .types import (
 
 _API_KEY_ENV = {
     BatchProvider.ANTHROPIC: "ANTHROPIC_API_KEY",
+    BatchProvider.AZURE: "AZURE_API_KEY",
     BatchProvider.GOOGLE: "GOOGLE_GENERATIVE_AI_API_KEY",
     BatchProvider.GROQ: "GROQ_API_KEY",
     BatchProvider.MISTRAL: "MISTRAL_API_KEY",
@@ -162,6 +179,8 @@ class Batchwork:
         environment_key = os.getenv(_API_KEY_ENV[provider])
         if provider is BatchProvider.GOOGLE and environment_key is None:
             environment_key = os.getenv("GEMINI_API_KEY")
+        if provider is BatchProvider.AZURE and environment_key is None:
+            environment_key = os.getenv("AZURE_OPENAI_API_KEY")
         merged_headers = {**configured.headers, **supplied.headers, **dict(headers or {})}
         return ProviderCredentials(
             api_key=api_key or supplied.api_key or configured.api_key or environment_key,
@@ -192,6 +211,29 @@ class Batchwork:
             headers=headers,
         )
         return _get_adapter(provider, self._http_client), resolved
+
+    async def _submit_built(
+        self,
+        *,
+        adapter: BatchAdapter,
+        built: Sequence[BuiltRequest],
+        credentials: ProviderCredentials,
+        limits: BatchLimits,
+        metadata: Mapping[str, str] | None,
+        model_id: str,
+        validate_upload: Callable[[int], None] | None,
+    ) -> BatchJob:
+        extra = {} if validate_upload is None else {"validate_upload": validate_upload}
+        snapshot = await adapter.submit(
+            built=built,
+            credentials=credentials,
+            endpoint=built[0].endpoint,
+            limits=limits,
+            metadata=metadata,
+            model_id=model_id,
+            **extra,
+        )
+        return BatchJob(adapter, credentials, snapshot, ensure_open=self._ensure_open)
 
     async def batch(
         self,
@@ -242,8 +284,9 @@ class Batchwork:
             spec.provider, credentials, api_key=api_key, base_url=base_url, headers=headers
         )
         media_budget = _MediaBudget(min(limits.max_upload_bytes, MAX_AGGREGATE_MEDIA_BYTES))
+        wire_spec = spec.model_copy(update={"provider": wire_provider(spec.provider)})
         locally_prepared = await self._resolve_request_media(
-            spec,
+            wire_spec,
             requests,
             limits,
             resolved_credentials.base_url,
@@ -251,7 +294,7 @@ class Batchwork:
             budget=media_budget,
         )
         build_text_bodies(
-            spec.provider,
+            wire_spec.provider,
             spec.model_id,
             locally_prepared,
             defaults,
@@ -260,7 +303,7 @@ class Batchwork:
             strict=True,
         )
         prepared = await self._resolve_request_media(
-            spec,
+            wire_spec,
             locally_prepared,
             limits,
             resolved_credentials.base_url,
@@ -268,7 +311,7 @@ class Batchwork:
             budget=media_budget,
         )
         built = build_text_bodies(
-            spec.provider,
+            wire_spec.provider,
             spec.model_id,
             prepared,
             defaults,
@@ -276,26 +319,15 @@ class Batchwork:
             kind=spec.kind,
             strict=True,
         )
-        if validate_upload is None:
-            snapshot = await adapter.submit(
-                built=built,
-                credentials=resolved_credentials,
-                endpoint=built[0].endpoint,
-                limits=limits,
-                metadata=metadata,
-                model_id=spec.model_id,
-            )
-        else:
-            snapshot = await adapter.submit(
-                built=built,
-                credentials=resolved_credentials,
-                endpoint=built[0].endpoint,
-                limits=limits,
-                metadata=metadata,
-                model_id=spec.model_id,
-                validate_upload=validate_upload,
-            )
-        return BatchJob(adapter, resolved_credentials, snapshot, ensure_open=self._ensure_open)
+        return await self._submit_built(
+            adapter=adapter,
+            built=built,
+            credentials=resolved_credentials,
+            limits=limits,
+            metadata=metadata,
+            model_id=spec.model_id,
+            validate_upload=validate_upload,
+        )
 
     async def batch_embeddings(
         self,
@@ -352,26 +384,15 @@ class Batchwork:
             defaults=defaults,
             strict=True,
         )
-        if validate_upload is None:
-            snapshot = await adapter.submit(
-                built=built,
-                credentials=resolved_credentials,
-                endpoint=built[0].endpoint,
-                limits=limits,
-                metadata=metadata,
-                model_id=spec.model_id,
-            )
-        else:
-            snapshot = await adapter.submit(
-                built=built,
-                credentials=resolved_credentials,
-                endpoint=built[0].endpoint,
-                limits=limits,
-                metadata=metadata,
-                model_id=spec.model_id,
-                validate_upload=validate_upload,
-            )
-        return BatchJob(adapter, resolved_credentials, snapshot, ensure_open=self._ensure_open)
+        return await self._submit_built(
+            adapter=adapter,
+            built=built,
+            credentials=resolved_credentials,
+            limits=limits,
+            metadata=metadata,
+            model_id=spec.model_id,
+            validate_upload=validate_upload,
+        )
 
     async def batch_images(
         self,
@@ -428,26 +449,310 @@ class Batchwork:
             limits,
             strict=True,
         )
-        if validate_upload is None:
-            snapshot = await adapter.submit(
-                built=built,
-                credentials=resolved_credentials,
-                endpoint=built[0].endpoint,
-                limits=limits,
-                metadata=metadata,
-                model_id=spec.model_id,
-            )
-        else:
-            snapshot = await adapter.submit(
-                built=built,
-                credentials=resolved_credentials,
-                endpoint=built[0].endpoint,
-                limits=limits,
-                metadata=metadata,
-                model_id=spec.model_id,
-                validate_upload=validate_upload,
-            )
-        return BatchJob(adapter, resolved_credentials, snapshot, ensure_open=self._ensure_open)
+        return await self._submit_built(
+            adapter=adapter,
+            built=built,
+            credentials=resolved_credentials,
+            limits=limits,
+            metadata=metadata,
+            model_id=spec.model_id,
+            validate_upload=validate_upload,
+        )
+
+    async def batch_image_edits(
+        self,
+        *,
+        model: str | ModelSpec,
+        requests: Sequence[BatchImageEditRequest],
+        defaults: BatchImageEditDefaults | None = None,
+        metadata: Mapping[str, str] | None = None,
+        limits: BatchLimits | None = None,
+        credentials: ProviderCredentials | Mapping[str, object] | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> BatchJob:
+        return await self._submit_image_edit_batch(
+            model=model,
+            requests=requests,
+            defaults=defaults,
+            metadata=metadata,
+            limits=limits,
+            credentials=credentials,
+            api_key=api_key,
+            base_url=base_url,
+            headers=headers,
+            validate_upload=None,
+        )
+
+    async def _submit_image_edit_batch(
+        self,
+        *,
+        model: str | ModelSpec,
+        requests: Sequence[BatchImageEditRequest],
+        defaults: BatchImageEditDefaults | None = None,
+        metadata: Mapping[str, str] | None = None,
+        limits: BatchLimits | None = None,
+        credentials: ProviderCredentials | Mapping[str, object] | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        validate_upload: Callable[[int], None] | None,
+    ) -> BatchJob:
+        spec = resolve_model(model)
+        validate_batch_metadata(spec.provider, metadata)
+        self._validate_requests(requests)
+        adapter, resolved_credentials = self._adapter_and_credentials(
+            spec.provider, credentials, api_key=api_key, base_url=base_url, headers=headers
+        )
+        limits = limits or BatchLimits()
+        built = build_image_edit_bodies(
+            spec.provider, spec.model_id, requests, defaults, limits, strict=True
+        )
+        return await self._submit_built(
+            adapter=adapter,
+            built=built,
+            credentials=resolved_credentials,
+            limits=limits,
+            metadata=metadata,
+            model_id=spec.model_id,
+            validate_upload=validate_upload,
+        )
+
+    async def batch_moderations(
+        self,
+        *,
+        model: str | ModelSpec,
+        requests: Sequence[BatchModerationRequest],
+        metadata: Mapping[str, str] | None = None,
+        limits: BatchLimits | None = None,
+        credentials: ProviderCredentials | Mapping[str, object] | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> BatchJob:
+        return await self._submit_moderation_batch(
+            model=model,
+            requests=requests,
+            metadata=metadata,
+            limits=limits,
+            credentials=credentials,
+            api_key=api_key,
+            base_url=base_url,
+            headers=headers,
+            validate_upload=None,
+        )
+
+    async def _submit_moderation_batch(
+        self,
+        *,
+        model: str | ModelSpec,
+        requests: Sequence[BatchModerationRequest],
+        metadata: Mapping[str, str] | None = None,
+        limits: BatchLimits | None = None,
+        credentials: ProviderCredentials | Mapping[str, object] | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        validate_upload: Callable[[int], None] | None,
+    ) -> BatchJob:
+        spec = resolve_model(model)
+        validate_batch_metadata(spec.provider, metadata)
+        self._validate_requests(requests)
+        adapter, resolved_credentials = self._adapter_and_credentials(
+            spec.provider, credentials, api_key=api_key, base_url=base_url, headers=headers
+        )
+        limits = limits or BatchLimits()
+        built = build_moderation_bodies(spec.provider, spec.model_id, requests, limits, strict=True)
+        return await self._submit_built(
+            adapter=adapter,
+            built=built,
+            credentials=resolved_credentials,
+            limits=limits,
+            metadata=metadata,
+            model_id=spec.model_id,
+            validate_upload=validate_upload,
+        )
+
+    async def batch_transcriptions(
+        self,
+        *,
+        model: str | ModelSpec,
+        requests: Sequence[BatchTranscriptionRequest],
+        defaults: BatchTranscriptionDefaults | None = None,
+        metadata: Mapping[str, str] | None = None,
+        limits: BatchLimits | None = None,
+        credentials: ProviderCredentials | Mapping[str, object] | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> BatchJob:
+        return await self._submit_transcription_batch(
+            model=model,
+            requests=requests,
+            defaults=defaults,
+            metadata=metadata,
+            limits=limits,
+            credentials=credentials,
+            api_key=api_key,
+            base_url=base_url,
+            headers=headers,
+            validate_upload=None,
+        )
+
+    async def _submit_transcription_batch(
+        self,
+        *,
+        model: str | ModelSpec,
+        requests: Sequence[BatchTranscriptionRequest],
+        defaults: BatchTranscriptionDefaults | None = None,
+        metadata: Mapping[str, str] | None = None,
+        limits: BatchLimits | None = None,
+        credentials: ProviderCredentials | Mapping[str, object] | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        validate_upload: Callable[[int], None] | None,
+    ) -> BatchJob:
+        spec = resolve_model(model)
+        validate_batch_metadata(spec.provider, metadata)
+        self._validate_requests(requests)
+        adapter, resolved_credentials = self._adapter_and_credentials(
+            spec.provider, credentials, api_key=api_key, base_url=base_url, headers=headers
+        )
+        limits = limits or BatchLimits()
+        built = build_transcription_bodies(
+            spec.provider, spec.model_id, requests, defaults, limits, strict=True
+        )
+        return await self._submit_built(
+            adapter=adapter,
+            built=built,
+            credentials=resolved_credentials,
+            limits=limits,
+            metadata=metadata,
+            model_id=spec.model_id,
+            validate_upload=validate_upload,
+        )
+
+    async def batch_translations(
+        self,
+        *,
+        model: str | ModelSpec,
+        requests: Sequence[BatchTranslationRequest],
+        defaults: BatchTranslationDefaults | None = None,
+        metadata: Mapping[str, str] | None = None,
+        limits: BatchLimits | None = None,
+        credentials: ProviderCredentials | Mapping[str, object] | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> BatchJob:
+        return await self._submit_translation_batch(
+            model=model,
+            requests=requests,
+            defaults=defaults,
+            metadata=metadata,
+            limits=limits,
+            credentials=credentials,
+            api_key=api_key,
+            base_url=base_url,
+            headers=headers,
+            validate_upload=None,
+        )
+
+    async def _submit_translation_batch(
+        self,
+        *,
+        model: str | ModelSpec,
+        requests: Sequence[BatchTranslationRequest],
+        defaults: BatchTranslationDefaults | None = None,
+        metadata: Mapping[str, str] | None = None,
+        limits: BatchLimits | None = None,
+        credentials: ProviderCredentials | Mapping[str, object] | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        validate_upload: Callable[[int], None] | None,
+    ) -> BatchJob:
+        spec = resolve_model(model)
+        validate_batch_metadata(spec.provider, metadata)
+        self._validate_requests(requests)
+        adapter, resolved_credentials = self._adapter_and_credentials(
+            spec.provider, credentials, api_key=api_key, base_url=base_url, headers=headers
+        )
+        limits = limits or BatchLimits()
+        built = build_translation_bodies(
+            spec.provider, spec.model_id, requests, defaults, limits, strict=True
+        )
+        return await self._submit_built(
+            adapter=adapter,
+            built=built,
+            credentials=resolved_credentials,
+            limits=limits,
+            metadata=metadata,
+            model_id=spec.model_id,
+            validate_upload=validate_upload,
+        )
+
+    async def batch_videos(
+        self,
+        *,
+        model: str | ModelSpec,
+        requests: Sequence[BatchVideoRequest],
+        defaults: BatchVideoDefaults | None = None,
+        metadata: Mapping[str, str] | None = None,
+        limits: BatchLimits | None = None,
+        credentials: ProviderCredentials | Mapping[str, object] | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> BatchJob:
+        return await self._submit_video_batch(
+            model=model,
+            requests=requests,
+            defaults=defaults,
+            metadata=metadata,
+            limits=limits,
+            credentials=credentials,
+            api_key=api_key,
+            base_url=base_url,
+            headers=headers,
+            validate_upload=None,
+        )
+
+    async def _submit_video_batch(
+        self,
+        *,
+        model: str | ModelSpec,
+        requests: Sequence[BatchVideoRequest],
+        defaults: BatchVideoDefaults | None = None,
+        metadata: Mapping[str, str] | None = None,
+        limits: BatchLimits | None = None,
+        credentials: ProviderCredentials | Mapping[str, object] | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        validate_upload: Callable[[int], None] | None,
+    ) -> BatchJob:
+        spec = resolve_model(model)
+        validate_batch_metadata(spec.provider, metadata)
+        self._validate_requests(requests)
+        adapter, resolved_credentials = self._adapter_and_credentials(
+            spec.provider, credentials, api_key=api_key, base_url=base_url, headers=headers
+        )
+        limits = limits or BatchLimits()
+        built = build_video_bodies(
+            spec.provider, spec.model_id, requests, defaults, limits, strict=True
+        )
+        return await self._submit_built(
+            adapter=adapter,
+            built=built,
+            credentials=resolved_credentials,
+            limits=limits,
+            metadata=metadata,
+            model_id=spec.model_id,
+            validate_upload=validate_upload,
+        )
 
     async def get_batch(self, ref: BatchRef) -> BatchJob:
         provider = provider_from_ref(ref)

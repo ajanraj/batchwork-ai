@@ -19,6 +19,7 @@ from batchwork.types import BatchProvider, BatchResult, BatchSnapshot, BatchStat
 
 from ._config import API_KEY_ENV, ConfigError, load_config, registry_path, select_profile
 from ._contract import (
+    MODALITIES,
     ConfigProviderView,
     ConfigValidationEnvelope,
     ConfigViewEnvelope,
@@ -89,18 +90,36 @@ from ._state import OutputMode, RootOptions
 from ._submit_text import (
     SubmissionResult,
     SubmitEmbeddingOptions,
+    SubmitImageEditOptions,
     SubmitImageOptions,
+    SubmitModerationOptions,
     SubmitTextOptions,
+    SubmitTranscriptionOptions,
+    SubmitTranslationOptions,
+    SubmitVideoOptions,
     render_error,
     render_job,
 )
 from ._submit_text import submit_embeddings as execute_submit_embeddings
+from ._submit_text import submit_image_edits as execute_submit_image_edits
 from ._submit_text import submit_images as execute_submit_images
+from ._submit_text import submit_moderations as execute_submit_moderations
 from ._submit_text import submit_text as execute_submit_text
+from ._submit_text import submit_transcriptions as execute_submit_transcriptions
+from ._submit_text import submit_translations as execute_submit_translations
+from ._submit_text import submit_videos as execute_submit_videos
 
 CommandFunction = TypeVar("CommandFunction", bound=Callable[..., object])
 SubmitOptions = TypeVar(
-    "SubmitOptions", SubmitTextOptions, SubmitEmbeddingOptions, SubmitImageOptions
+    "SubmitOptions",
+    SubmitTextOptions,
+    SubmitEmbeddingOptions,
+    SubmitImageOptions,
+    SubmitImageEditOptions,
+    SubmitModerationOptions,
+    SubmitTranscriptionOptions,
+    SubmitTranslationOptions,
+    SubmitVideoOptions,
 )
 SubmitFunction = Callable[[RootOptions, SubmitOptions], Awaitable[SubmissionResult]]
 
@@ -115,10 +134,20 @@ CLI_HELP_PATHS = (
     ("submit", "text"),
     ("submit", "embeddings"),
     ("submit", "images"),
+    ("submit", "image-edits"),
+    ("submit", "moderations"),
+    ("submit", "transcriptions"),
+    ("submit", "translations"),
+    ("submit", "videos"),
     ("run",),
     ("run", "text"),
     ("run", "embeddings"),
     ("run", "images"),
+    ("run", "image-edits"),
+    ("run", "moderations"),
+    ("run", "transcriptions"),
+    ("run", "translations"),
+    ("run", "videos"),
     ("status",),
     ("wait",),
     ("results",),
@@ -590,6 +619,76 @@ def _image_options(function: CommandFunction) -> CommandFunction:
     return function
 
 
+def _image_edit_options(function: CommandFunction) -> CommandFunction:
+    options = (
+        click.option(
+            "--n",
+            type=click.IntRange(min=1),
+            help="Default edited images per request.",
+        ),
+        click.option(
+            "--size",
+            metavar="WIDTHxHEIGHT",
+            help="Default edited-image dimensions.",
+        ),
+    )
+    for option in reversed(options):
+        function = option(function)
+    return function
+
+
+def _transcription_options(function: CommandFunction) -> CommandFunction:
+    options = (
+        click.option(
+            "--language",
+            metavar="CODE",
+            help="Default ISO-639-1 transcription language.",
+        ),
+        click.option(
+            "--timestamp-granularity",
+            type=click.Choice(["segment", "word"], case_sensitive=True),
+            multiple=True,
+            help="Repeatable timestamp granularity.",
+        ),
+    )
+    for option in reversed(options):
+        function = option(function)
+    return function
+
+
+def _translation_options(function: CommandFunction) -> CommandFunction:
+    return click.option(
+        "--timestamp-granularity",
+        type=click.Choice(["segment", "word"], case_sensitive=True),
+        multiple=True,
+        help="Repeatable timestamp granularity.",
+    )(function)
+
+
+def _video_options(function: CommandFunction) -> CommandFunction:
+    options = (
+        click.option(
+            "--aspect-ratio",
+            metavar="WIDTH:HEIGHT",
+            help="Default generated-video aspect ratio.",
+        ),
+        click.option(
+            "--duration",
+            type=click.IntRange(min=1),
+            metavar="SECONDS",
+            help="Default generated-video duration in seconds.",
+        ),
+        click.option(
+            "--resolution",
+            metavar="WIDTHxHEIGHT",
+            help="Default generated-video resolution.",
+        ),
+    )
+    for option in reversed(options):
+        function = option(function)
+    return function
+
+
 def _wait_options(function: CommandFunction) -> CommandFunction:
     function = click.option(
         "--timeout",
@@ -630,7 +729,7 @@ def _direct_routing_options(function: CommandFunction) -> CommandFunction:
         click.option("--name", metavar="NAME", help="Local alias to create with --save."),
         click.option(
             "--modality",
-            type=click.Choice(["text", "embeddings", "images"], case_sensitive=True),
+            type=click.Choice(MODALITIES, case_sensitive=True),
             help="Record the modality when adopting a direct job.",
         ),
     )
@@ -1272,6 +1371,493 @@ def run_images(
     )
 
 
+@run.command("image-edits")
+@click.argument("source", type=click.Path(path_type=Path, dir_okay=False, allow_dash=True))
+@_creation_options
+@_image_edit_options
+@_wait_options
+@click.pass_obj
+def run_image_edits(
+    root: RootOptions,
+    source: Path,
+    model: str | None,
+    input_format: str | None,
+    name: str | None,
+    batch_metadata: tuple[str, ...],
+    provider_options: str | None,
+    provider_options_file: Path | None,
+    allow_large_batch: bool,
+    base_url: str | None,
+    api_key_env: str | None,
+    header: tuple[str, ...],
+    header_env: tuple[str, ...],
+    n: int | None,
+    size: str | None,
+    timeout: str | None,
+    poll_interval: float | None,
+) -> None:
+    """Run canonical image-edit requests from SOURCE."""
+    _run_submission(
+        root,
+        SubmitImageEditOptions(
+            source=source,
+            model=model,
+            input_format=input_format,
+            name=name,
+            batch_metadata=batch_metadata,
+            provider_options=provider_options,
+            provider_options_file=provider_options_file,
+            allow_large_batch=allow_large_batch,
+            base_url=base_url,
+            api_key_env=api_key_env,
+            header=header,
+            header_env=header_env,
+            n=n,
+            size=size,
+        ),
+        execute_submit_image_edits,
+        timeout=timeout,
+        poll_interval=poll_interval,
+    )
+
+
+@run.command("moderations")
+@click.argument("source", type=click.Path(path_type=Path, dir_okay=False, allow_dash=True))
+@_creation_options
+@_wait_options
+@click.pass_obj
+def run_moderations(
+    root: RootOptions,
+    source: Path,
+    model: str | None,
+    input_format: str | None,
+    name: str | None,
+    batch_metadata: tuple[str, ...],
+    provider_options: str | None,
+    provider_options_file: Path | None,
+    allow_large_batch: bool,
+    base_url: str | None,
+    api_key_env: str | None,
+    header: tuple[str, ...],
+    header_env: tuple[str, ...],
+    timeout: str | None,
+    poll_interval: float | None,
+) -> None:
+    """Run canonical moderation requests from SOURCE."""
+    _run_submission(
+        root,
+        SubmitModerationOptions(
+            source=source,
+            model=model,
+            input_format=input_format,
+            name=name,
+            batch_metadata=batch_metadata,
+            provider_options=provider_options,
+            provider_options_file=provider_options_file,
+            allow_large_batch=allow_large_batch,
+            base_url=base_url,
+            api_key_env=api_key_env,
+            header=header,
+            header_env=header_env,
+        ),
+        execute_submit_moderations,
+        timeout=timeout,
+        poll_interval=poll_interval,
+    )
+
+
+@run.command("transcriptions")
+@click.argument("source", type=click.Path(path_type=Path, dir_okay=False, allow_dash=True))
+@_creation_options
+@_transcription_options
+@_wait_options
+@click.pass_obj
+def run_transcriptions(
+    root: RootOptions,
+    source: Path,
+    model: str | None,
+    input_format: str | None,
+    name: str | None,
+    batch_metadata: tuple[str, ...],
+    provider_options: str | None,
+    provider_options_file: Path | None,
+    allow_large_batch: bool,
+    base_url: str | None,
+    api_key_env: str | None,
+    header: tuple[str, ...],
+    header_env: tuple[str, ...],
+    language: str | None,
+    timestamp_granularity: tuple[str, ...],
+    timeout: str | None,
+    poll_interval: float | None,
+) -> None:
+    """Run canonical audio-transcription requests from SOURCE.
+
+    Audio inputs must be hosted URLs.
+    """
+    _run_submission(
+        root,
+        SubmitTranscriptionOptions(
+            source=source,
+            model=model,
+            input_format=input_format,
+            name=name,
+            batch_metadata=batch_metadata,
+            provider_options=provider_options,
+            provider_options_file=provider_options_file,
+            allow_large_batch=allow_large_batch,
+            base_url=base_url,
+            api_key_env=api_key_env,
+            header=header,
+            header_env=header_env,
+            language=language,
+            timestamp_granularity=timestamp_granularity,
+        ),
+        execute_submit_transcriptions,
+        timeout=timeout,
+        poll_interval=poll_interval,
+    )
+
+
+@run.command("translations")
+@click.argument("source", type=click.Path(path_type=Path, dir_okay=False, allow_dash=True))
+@_creation_options
+@_translation_options
+@_wait_options
+@click.pass_obj
+def run_translations(
+    root: RootOptions,
+    source: Path,
+    model: str | None,
+    input_format: str | None,
+    name: str | None,
+    batch_metadata: tuple[str, ...],
+    provider_options: str | None,
+    provider_options_file: Path | None,
+    allow_large_batch: bool,
+    base_url: str | None,
+    api_key_env: str | None,
+    header: tuple[str, ...],
+    header_env: tuple[str, ...],
+    timestamp_granularity: tuple[str, ...],
+    timeout: str | None,
+    poll_interval: float | None,
+) -> None:
+    """Run canonical audio-translation requests from SOURCE.
+
+    Audio inputs must be hosted URLs.
+    """
+    _run_submission(
+        root,
+        SubmitTranslationOptions(
+            source=source,
+            model=model,
+            input_format=input_format,
+            name=name,
+            batch_metadata=batch_metadata,
+            provider_options=provider_options,
+            provider_options_file=provider_options_file,
+            allow_large_batch=allow_large_batch,
+            base_url=base_url,
+            api_key_env=api_key_env,
+            header=header,
+            header_env=header_env,
+            timestamp_granularity=timestamp_granularity,
+        ),
+        execute_submit_translations,
+        timeout=timeout,
+        poll_interval=poll_interval,
+    )
+
+
+@run.command("videos")
+@click.argument("source", type=click.Path(path_type=Path, dir_okay=False, allow_dash=True))
+@_creation_options
+@_video_options
+@_wait_options
+@click.pass_obj
+def run_videos(
+    root: RootOptions,
+    source: Path,
+    model: str | None,
+    input_format: str | None,
+    name: str | None,
+    batch_metadata: tuple[str, ...],
+    provider_options: str | None,
+    provider_options_file: Path | None,
+    allow_large_batch: bool,
+    base_url: str | None,
+    api_key_env: str | None,
+    header: tuple[str, ...],
+    header_env: tuple[str, ...],
+    aspect_ratio: str | None,
+    duration: int | None,
+    resolution: str | None,
+    timeout: str | None,
+    poll_interval: float | None,
+) -> None:
+    """Run canonical video-generation requests from SOURCE."""
+    _run_submission(
+        root,
+        SubmitVideoOptions(
+            source=source,
+            model=model,
+            input_format=input_format,
+            name=name,
+            batch_metadata=batch_metadata,
+            provider_options=provider_options,
+            provider_options_file=provider_options_file,
+            allow_large_batch=allow_large_batch,
+            base_url=base_url,
+            api_key_env=api_key_env,
+            header=header,
+            header_env=header_env,
+            aspect_ratio=aspect_ratio,
+            duration=duration,
+            resolution=resolution,
+        ),
+        execute_submit_videos,
+        timeout=timeout,
+        poll_interval=poll_interval,
+    )
+
+
+@submit.command("image-edits")
+@click.argument("source", type=click.Path(path_type=Path, dir_okay=False, allow_dash=True))
+@_creation_options
+@_image_edit_options
+@click.pass_obj
+def submit_image_edits(
+    root: RootOptions,
+    source: Path,
+    model: str | None,
+    input_format: str | None,
+    name: str | None,
+    batch_metadata: tuple[str, ...],
+    provider_options: str | None,
+    provider_options_file: Path | None,
+    allow_large_batch: bool,
+    base_url: str | None,
+    api_key_env: str | None,
+    header: tuple[str, ...],
+    header_env: tuple[str, ...],
+    n: int | None,
+    size: str | None,
+) -> None:
+    """Submit image-edit requests from SOURCE."""
+    result = asyncio.run(
+        execute_submit_image_edits(
+            root,
+            SubmitImageEditOptions(
+                source=source,
+                model=model,
+                input_format=input_format,
+                name=name,
+                batch_metadata=batch_metadata,
+                provider_options=provider_options,
+                provider_options_file=provider_options_file,
+                allow_large_batch=allow_large_batch,
+                base_url=base_url,
+                api_key_env=api_key_env,
+                header=header,
+                header_env=header_env,
+                n=n,
+                size=size,
+            ),
+        )
+    )
+    _show_submission(root, result)
+
+
+@submit.command("moderations")
+@click.argument("source", type=click.Path(path_type=Path, dir_okay=False, allow_dash=True))
+@_creation_options
+@click.pass_obj
+def submit_moderations(
+    root: RootOptions,
+    source: Path,
+    model: str | None,
+    input_format: str | None,
+    name: str | None,
+    batch_metadata: tuple[str, ...],
+    provider_options: str | None,
+    provider_options_file: Path | None,
+    allow_large_batch: bool,
+    base_url: str | None,
+    api_key_env: str | None,
+    header: tuple[str, ...],
+    header_env: tuple[str, ...],
+) -> None:
+    """Submit moderation requests from SOURCE."""
+    result = asyncio.run(
+        execute_submit_moderations(
+            root,
+            SubmitModerationOptions(
+                source=source,
+                model=model,
+                input_format=input_format,
+                name=name,
+                batch_metadata=batch_metadata,
+                provider_options=provider_options,
+                provider_options_file=provider_options_file,
+                allow_large_batch=allow_large_batch,
+                base_url=base_url,
+                api_key_env=api_key_env,
+                header=header,
+                header_env=header_env,
+            ),
+        )
+    )
+    _show_submission(root, result)
+
+
+@submit.command("transcriptions")
+@click.argument("source", type=click.Path(path_type=Path, dir_okay=False, allow_dash=True))
+@_creation_options
+@_transcription_options
+@click.pass_obj
+def submit_transcriptions(
+    root: RootOptions,
+    source: Path,
+    model: str | None,
+    input_format: str | None,
+    name: str | None,
+    batch_metadata: tuple[str, ...],
+    provider_options: str | None,
+    provider_options_file: Path | None,
+    allow_large_batch: bool,
+    base_url: str | None,
+    api_key_env: str | None,
+    header: tuple[str, ...],
+    header_env: tuple[str, ...],
+    language: str | None,
+    timestamp_granularity: tuple[str, ...],
+) -> None:
+    """Submit audio-transcription requests from SOURCE.
+
+    Audio inputs must be hosted URLs.
+    """
+    result = asyncio.run(
+        execute_submit_transcriptions(
+            root,
+            SubmitTranscriptionOptions(
+                source=source,
+                model=model,
+                input_format=input_format,
+                name=name,
+                batch_metadata=batch_metadata,
+                provider_options=provider_options,
+                provider_options_file=provider_options_file,
+                allow_large_batch=allow_large_batch,
+                base_url=base_url,
+                api_key_env=api_key_env,
+                header=header,
+                header_env=header_env,
+                language=language,
+                timestamp_granularity=timestamp_granularity,
+            ),
+        )
+    )
+    _show_submission(root, result)
+
+
+@submit.command("translations")
+@click.argument("source", type=click.Path(path_type=Path, dir_okay=False, allow_dash=True))
+@_creation_options
+@_translation_options
+@click.pass_obj
+def submit_translations(
+    root: RootOptions,
+    source: Path,
+    model: str | None,
+    input_format: str | None,
+    name: str | None,
+    batch_metadata: tuple[str, ...],
+    provider_options: str | None,
+    provider_options_file: Path | None,
+    allow_large_batch: bool,
+    base_url: str | None,
+    api_key_env: str | None,
+    header: tuple[str, ...],
+    header_env: tuple[str, ...],
+    timestamp_granularity: tuple[str, ...],
+) -> None:
+    """Submit audio-translation requests from SOURCE.
+
+    Audio inputs must be hosted URLs.
+    """
+    result = asyncio.run(
+        execute_submit_translations(
+            root,
+            SubmitTranslationOptions(
+                source=source,
+                model=model,
+                input_format=input_format,
+                name=name,
+                batch_metadata=batch_metadata,
+                provider_options=provider_options,
+                provider_options_file=provider_options_file,
+                allow_large_batch=allow_large_batch,
+                base_url=base_url,
+                api_key_env=api_key_env,
+                header=header,
+                header_env=header_env,
+                timestamp_granularity=timestamp_granularity,
+            ),
+        )
+    )
+    _show_submission(root, result)
+
+
+@submit.command("videos")
+@click.argument("source", type=click.Path(path_type=Path, dir_okay=False, allow_dash=True))
+@_creation_options
+@_video_options
+@click.pass_obj
+def submit_videos(
+    root: RootOptions,
+    source: Path,
+    model: str | None,
+    input_format: str | None,
+    name: str | None,
+    batch_metadata: tuple[str, ...],
+    provider_options: str | None,
+    provider_options_file: Path | None,
+    allow_large_batch: bool,
+    base_url: str | None,
+    api_key_env: str | None,
+    header: tuple[str, ...],
+    header_env: tuple[str, ...],
+    aspect_ratio: str | None,
+    duration: int | None,
+    resolution: str | None,
+) -> None:
+    """Submit video-generation requests from SOURCE."""
+    result = asyncio.run(
+        execute_submit_videos(
+            root,
+            SubmitVideoOptions(
+                source=source,
+                model=model,
+                input_format=input_format,
+                name=name,
+                batch_metadata=batch_metadata,
+                provider_options=provider_options,
+                provider_options_file=provider_options_file,
+                allow_large_batch=allow_large_batch,
+                base_url=base_url,
+                api_key_env=api_key_env,
+                header=header,
+                header_env=header_env,
+                aspect_ratio=aspect_ratio,
+                duration=duration,
+                resolution=resolution,
+            ),
+        )
+    )
+    _show_submission(root, result)
+
+
 @cli.command()
 @click.argument("job")
 @_direct_routing_options
@@ -1633,7 +2219,7 @@ def cancel(
 @click.option("--provider", type=PROVIDER, help="Filter by provider.")
 @click.option(
     "--modality",
-    type=click.Choice(["text", "embeddings", "images"]),
+    type=click.Choice(MODALITIES),
     help="Filter by modality.",
 )
 @click.option(

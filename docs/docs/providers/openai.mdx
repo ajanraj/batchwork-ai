@@ -9,9 +9,9 @@ OpenAI uses a file-backed Batch API: Batchwork serializes JSONL, uploads it thro
 
 | Property | Batchwork behavior |
 | --- | --- |
-| Output modalities | Text, embeddings, and image generation |
+| Output modalities | Text, embeddings, image generation, image edits, and moderation |
 | Text inputs | Messages, tools, images, supported file/audio forms; PDFs with Responses |
-| Endpoints | Chat Completions, Responses, legacy Completions, Embeddings, Image Generations |
+| Endpoints | Chat Completions, Responses, legacy Completions, Embeddings, Image Generations, Image Edits, Moderations |
 | Submission | JSONL file upload, then `/batches` |
 | Results | Output and error JSONL files |
 | Batch metadata | Forwarded |
@@ -82,7 +82,39 @@ job = await client.batch_images(
 )
 ```
 
-Each item targets `/v1/images/generations`. `n` and model-supported `size` values are accepted. Provider options are validated by model family: DALL-E 3 supports `quality`, `style`, and `user`; DALL-E 2 supports `user`; GPT Image models support `background`, `moderation`, `outputFormat`, `outputCompression`, `quality`, and `user`. Generated image bytes are normalized into `result.images[].data`; usage is normalized when the provider returns it. Image editing is not exposed by `batch_images()`.
+Each item targets `/v1/images/generations`. `n` and model-supported `size` values are accepted. Provider options are validated by model family: DALL-E 3 supports `quality`, `style`, and `user`; DALL-E 2 supports `user`; GPT Image models support `background`, `moderation`, `outputFormat`, `outputCompression`, `quality`, and `user`. Generated image bytes are normalized into `result.images[].data`; usage is normalized when the provider returns it.
+
+## Image editing
+
+```python
+from batchwork import BatchImageEditRequest, BatchImageUrlRef
+
+job = await client.batch_image_edits(
+    model="openai/gpt-image-2",
+    requests=[
+        BatchImageEditRequest(
+            custom_id="recolor",
+            prompt="Replace the wall color with deep green.",
+            images=[BatchImageUrlRef(image_url="https://example.com/bike.png")],
+        )
+    ],
+)
+```
+
+Edit requests target `/v1/images/edits` and accept `file_id` or `image_url` source references plus an optional `mask`. Edited images land on `result.images` like generation. See [Image editing](/docs/modalities/image-edits).
+
+## Moderation
+
+```python
+from batchwork import BatchModerationRequest
+
+job = await client.batch_moderations(
+    model="openai/omni-moderation-latest",
+    requests=[BatchModerationRequest(custom_id="comment-1", value="User comment text.")],
+)
+```
+
+Text and `image_urls` inputs are supported; verdicts land on `result.moderation`. See [Moderation](/docs/modalities/moderations).
 
 ## Lifecycle
 

@@ -7,17 +7,17 @@ Groq uses an OpenAI-compatible file-backed chat batch. Batchwork builds JSONL, u
 
 ## At a glance
 
-| Property          | Batchwork behavior               |
-| ----------------- | -------------------------------- |
-| Output modalities | Text                             |
-| Text inputs       | Messages, tools, and images      |
-| Endpoint          | `/v1/chat/completions`           |
-| Submission        | JSONL file upload                |
-| Results           | Output and error JSONL files     |
-| Batch metadata    | Forwarded                        |
-| Webhooks          | Managed polling only             |
-| Credential        | `GROQ_API_KEY`                   |
-| Default base URL  | `https://api.groq.com/openai/v1` |
+| Property          | Batchwork behavior                    |
+| ----------------- | ------------------------------------- |
+| Output modalities | Text, transcription, translation      |
+| Text inputs       | Messages, tools, and images           |
+| Endpoint          | `/v1/chat/completions`, `/v1/audio/*` |
+| Submission        | JSONL file upload                     |
+| Results           | Output and error JSONL files          |
+| Batch metadata    | Forwarded                             |
+| Webhooks          | Managed polling only                  |
+| Credential        | `GROQ_API_KEY`                        |
+| Default base URL  | `https://api.groq.com/openai/v1`      |
 
 ## Example
 
@@ -48,6 +48,25 @@ async with Batchwork() as client:
 Groq-specific options include `parallelToolCalls`, `reasoningFormat`, `reasoningEffort`, and `serviceTier`. Assistant `ReasoningPart` content is emitted as Groq’s `reasoning` field. Common messages, function tools, tool choice, and request settings use the OpenAI-compatible chat shape. Unsupported arbitrary Groq options are not passed through.
 
 Exact CLI text provider-option keys are `parallelToolCalls`, `reasoningEffort`, `reasoningFormat`, `serviceTier`, and `user`. Only `chat-completions` is a valid explicit `--endpoint`. Unknown keys fail locally; `parallelToolCalls` must be boolean and the remaining keys are strings. Canonical `top_k` is unsupported. Batch metadata is supported and forwarded. Package hard bounds are 50,000 requests, 20 MiB per serialized request, and 200 MiB aggregate, subject to lower Groq/model limits.
+
+## Audio transcription and translation
+
+```python
+from batchwork import BatchTranscriptionRequest
+
+job = await client.batch_transcriptions(
+    model="groq/whisper-large-v3",
+    requests=[
+        BatchTranscriptionRequest(
+            custom_id="call-1",
+            audio_url="https://example.com/call-1.mp3",
+            timestamp_granularities=["segment"],
+        )
+    ],
+)
+```
+
+Groq audio bodies carry `url`; `timestamp_granularities` also sets `response_format: "verbose_json"`. `audio_url` must be a hosted URL the provider can fetch. `batch_translations` works identically minus `language` (English output only). See [Transcription](/docs/modalities/transcriptions) and [Translation](/docs/modalities/translations).
 
 ## Image input
 

@@ -16,6 +16,11 @@ The async client accepts optional `credentials`, `http_client`, `media_resolver`
 | `await batch(model, requests, ...)` | `BatchJob` for text/messages |
 | `await batch_embeddings(model, requests, ...)` | `BatchJob` for embeddings |
 | `await batch_images(model, requests, ...)` | `BatchJob` for images |
+| `await batch_image_edits(model, requests, ...)` | `BatchJob` for image edits |
+| `await batch_moderations(model, requests, ...)` | `BatchJob` for moderations |
+| `await batch_transcriptions(model, requests, ...)` | `BatchJob` for transcriptions |
+| `await batch_translations(model, requests, ...)` | `BatchJob` for translations |
+| `await batch_videos(model, requests, ...)` | `BatchJob` for videos |
 | `await get_batch(ref)` | Resumed `BatchJob` |
 | `get_batch_results(ref)` | Async iterator of `BatchResult` |
 | `await cancel_batch(ref)` | `None` |
@@ -50,6 +55,10 @@ String models require `provider/model` form. `gemini` aliases `google`, and `tog
 - `BatchRequest` accepts exactly one of `prompt` or `messages`, plus generation settings inherited from `BatchRequestSettings` (`BatchDefaults`).
 - `BatchEmbeddingRequest` extends `BatchEmbeddingRequestSettings` with `value` and optional `custom_id`. Embedding settings include canonical optional `dimensions` and provider options; `BatchEmbeddingDefaults` applies those settings only when a request omits them.
 - `BatchImageRequest` and `BatchImageDefaults` configure provider-supported image batches.
+- `BatchImageEditRequest` and `BatchImageEditDefaults` configure image edits, with `BatchImageFileRef`/`BatchImageUrlRef` source and mask references.
+- `BatchModerationRequest` configures moderation items (a `value`, `image_urls`, or both); it has no defaults type.
+- `BatchTranscriptionRequest`/`BatchTranscriptionDefaults` and `BatchTranslationRequest`/`BatchTranslationDefaults` configure hosted-URL audio work.
+- `BatchVideoRequest` and `BatchVideoDefaults` configure xAI video generation.
 - `ProviderCredentials` contains an API key, base URL, and headers.
 - `BatchLimits` bounds request count, serialized request bytes, and upload bytes.
 
@@ -64,9 +73,9 @@ All public models are frozen, reject unknown fields, and accept snake_case or ca
 ## Results and state
 
 - `BatchSnapshot` contains provider status, counts, timestamps, and raw state.
-- `BatchResult` contains `custom_id`, normalized status, raw response, and any normalized text, embedding, images, usage, or error.
+- `BatchResult` contains `custom_id`, normalized status, raw response, and any normalized text, embedding, images, moderation, segments, videos, usage, or error.
 - `BatchRef` identifies an existing batch without retaining a client.
-- `BatchImage`, `BatchUsage`, `BatchRequestCounts`, and `BatchResultError` describe normalized output details.
+- `BatchImage`, `BatchModeration`, `BatchTranscriptionSegment`, `BatchVideo`, `BatchUsage`, `BatchRequestCounts`, and `BatchResultError` describe normalized output details.
 
 State names include `BatchProvider`, `BatchStatus`, `BatchResultStatus`, and the exported `TERMINAL_STATUSES` constant.
 

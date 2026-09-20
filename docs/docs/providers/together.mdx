@@ -9,9 +9,9 @@ Together AI uses a specialized file-backed chat flow. Batchwork initiates an upl
 
 | Property | Batchwork behavior |
 | --- | --- |
-| Output modalities | Text |
+| Output modalities | Text, transcription, translation |
 | Text inputs | Messages, tools, images, inline PDF/text, inline WAV/MP3 |
-| Endpoint | `/v1/chat/completions` |
+| Endpoint | `/v1/chat/completions`, `/v1/audio/*` |
 | Submission | Upload initiation, presigned PUT, preprocessing, batch creation |
 | Results | Output and error JSONL files |
 | Batch metadata | Forwarded |
@@ -59,6 +59,24 @@ Together chat serialization supports:
 - Inline WAV and MP3 audio
 
 PDF and audio URLs are not emitted directly; remote sources are generally downloaded and converted to supported inline forms before Together serialization.
+
+## Audio transcription and translation
+
+```python
+from batchwork import BatchTranscriptionRequest
+
+job = await client.batch_transcriptions(
+    model="together/openai/whisper-large-v3",
+    requests=[
+        BatchTranscriptionRequest(
+            custom_id="call-1",
+            audio_url="https://example.com/call-1.mp3",
+        )
+    ],
+)
+```
+
+Together audio bodies carry `file` with a hosted `audio_url`, and audio JSONL lines include Together's required `method: "FILE"` marker. `batch_translations` works identically minus `language` (English output only). See [Transcription](/docs/modalities/transcriptions) and [Translation](/docs/modalities/translations).
 
 ## Provider options
 

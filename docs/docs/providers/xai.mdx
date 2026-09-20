@@ -7,17 +7,17 @@ xAI combines a file-backed submission with a paginated results API. String model
 
 ## At a glance
 
-| Property          | Batchwork behavior                                    |
-| ----------------- | ----------------------------------------------------- |
-| Output modalities | Text and image generation                             |
-| Text inputs       | Messages, tools, images, file URLs, provider file IDs |
-| Endpoints         | `/v1/responses`, `/v1/images/generations`             |
-| Submission        | JSONL file upload, then `/batches`                    |
-| Results           | Paginated `/batches/{id}/results` endpoint            |
-| Batch metadata    | Rejected locally                                      |
-| Webhooks          | Managed polling only                                  |
-| Credential        | `XAI_API_KEY`                                         |
-| Default base URL  | `https://api.x.ai/v1`                                 |
+| Property | Batchwork behavior |
+| --- | --- |
+| Output modalities | Text, image generation, image edits, and video |
+| Text inputs | Messages, tools, images, file URLs, provider file IDs |
+| Endpoints | `/v1/responses`, `/v1/images/generations`, `/v1/images/edits`, `/v1/videos/*` |
+| Submission | JSONL file upload, then `/batches` |
+| Results | Paginated `/batches/{id}/results` endpoint |
+| Batch metadata | Rejected locally |
+| Webhooks | Managed polling only |
+| Credential | `XAI_API_KEY` |
+| Default base URL | `https://api.x.ai/v1` |
 
 ## Text example
 
@@ -52,6 +52,46 @@ job = await client.batch_images(
 ```
 
 Generic `n` and `aspect_ratio` are supported. Generic `size` and `seed` are not serialized. xAI provider options include output format, sync mode, resolution, quality, user, and provider-level aspect ratio.
+
+## Image editing
+
+```python
+from batchwork import BatchImageEditRequest, BatchImageUrlRef
+
+job = await client.batch_image_edits(
+    model="xai/grok-imagine-image",
+    requests=[
+        BatchImageEditRequest(
+            custom_id="recolor",
+            prompt="Replace the wall color with deep green.",
+            images=[BatchImageUrlRef(image_url="https://example.com/bike.png")],
+        )
+    ],
+)
+```
+
+xAI edits accept image URLs only: `file_id` references, `mask`, and canonical `size` are rejected locally; use `provider_options["xai"]["aspect_ratio"]` instead. See [Image editing](/docs/modalities/image-edits).
+
+## Video generation
+
+```python
+from batchwork import BatchVideoRequest
+
+job = await client.batch_videos(
+    model="xai/grok-imagine-video",
+    requests=[
+        BatchVideoRequest(
+            custom_id="clip-1",
+            prompt="A slow pan across a neon-lit city at night.",
+            aspect_ratio="16:9",
+            duration=8,
+            resolution="1280x720",
+        )
+    ],
+)
+```
+
+Prompts target `/v1/videos/generations`; `provider_options["xai"]` keys `videoUrl`, `mode`, `referenceImageUrls`, `resolution`, and `imageUrl` route lines to `/v1/videos/edits` and `/v1/videos/extensions` or supply a start image. Results land on `result.videos` as signed URLs expiring about one hour after completion. See [Video generation](/docs/modalities/videos).
 
 ## Lifecycle
 

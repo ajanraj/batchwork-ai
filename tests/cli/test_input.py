@@ -7,7 +7,16 @@ import click
 import pytest
 
 import batchwork.cli._input as input_module
-from batchwork.cli._input import load_embedding_requests, load_image_requests, load_text_requests
+from batchwork.cli._input import (
+    load_embedding_requests,
+    load_image_edit_requests,
+    load_image_requests,
+    load_moderation_requests,
+    load_text_requests,
+    load_transcription_requests,
+    load_translation_requests,
+    load_video_requests,
+)
 
 
 def _write_source(tmp_path: Path, name: str, contents: bytes) -> Path:
@@ -282,3 +291,219 @@ def test_load_text_requests_stops_at_first_request_over_limit(
 
     with pytest.raises(click.UsageError, match="request limit at JSONL line 2"):
         load_text_requests(source, None)
+
+
+@pytest.mark.parametrize(
+    ("name", "contents"),
+    (
+        (
+            "edits.json",
+            b'{"prompt":"blue","images":[{"image_url":"https://example.com/a.png"}]}',
+        ),
+        (
+            "edits.jsonl",
+            b'{"prompt":"blue","images":[{"file_id":"file-1"}],"mask":{"image_url":"https://example.com/m.png"},"n":2}\n',
+        ),
+        (
+            "edits.csv",
+            b"prompt,image_url,mask_url,n,size\nblue,https://example.com/a.png,,2,1024x1024\n",
+        ),
+        (
+            "edits.csv",
+            b"prompt,file_id,mask_file_id\nblue,file-1,file-mask\n",
+        ),
+    ),
+)
+def test_load_image_edit_requests_accepts_supported_transports(
+    tmp_path: Path, name: str, contents: bytes
+) -> None:
+    requests = load_image_edit_requests(_write_source(tmp_path, name, contents), None)
+
+    assert requests[0].prompt == "blue"
+    assert requests[0].custom_id == "request-0"
+    assert len(requests[0].images) == 1
+
+
+@pytest.mark.parametrize(
+    ("contents", "message"),
+    (
+        (b"prompt,image_url,file_id\nblue,u,f\n", "exactly one"),
+        (b"prompt\nblue\n", "exactly one"),
+        (b"prompt,image_url,mask_url,mask_file_id\nb,u,m,f\n", "at most one"),
+        (b"prompt,image_url,unknown\nb,u,x\n", "row 1, column 3"),
+        (b"prompt,image_url,image_url\nb,u,u\n", "Duplicate CSV header"),
+        (b"image_url\nu\n", 'canonical "prompt" field'),
+        (b"prompt,image_url,n\nb,u,two\n", "expected integer"),
+        (b"prompt,image_url\nb,u,extra\n", "expected 2 columns"),
+        (b"prompt,image_url\n", "at least one CSV request row"),
+    ),
+)
+def test_load_image_edit_requests_rejects_invalid_csv(
+    tmp_path: Path, contents: bytes, message: str
+) -> None:
+    source = _write_source(tmp_path, "edits.csv", contents)
+
+    with pytest.raises(click.UsageError, match=message):
+        load_image_edit_requests(source, None)
+
+
+@pytest.mark.parametrize("name", ("edits.txt", "edits.bin"))
+def test_load_image_edit_requests_rejects_text_transport(tmp_path: Path, name: str) -> None:
+    source = _write_source(tmp_path, name, b"a prompt\n")
+    input_format = None if name == "edits.txt" else "text"
+
+    with pytest.raises(click.UsageError, match="Text input is not supported for image edits"):
+        load_image_edit_requests(source, input_format)
+
+
+@pytest.mark.parametrize(
+    ("name", "contents", "values"),
+    (
+        ("moderations.json", b'{"value":"one"}', ["one"]),
+        ("moderations.json", b'{"image_urls":["https://example.com/a.png"]}', [None]),
+        ("moderations.jsonl", b'{"value":"one"}\n{"value":"two"}\n', ["one", "two"]),
+        ("moderations.csv", b"value\none\ntwo\n", ["one", "two"]),
+        ("moderations.csv", b"image_url\nhttps://example.com/a.png\n", [None]),
+        ("moderations.txt", b"one\ntwo\n", ["one", "two"]),
+    ),
+)
+def test_load_moderation_requests_accepts_supported_transports(
+    tmp_path: Path, name: str, contents: bytes, values: list[str | None]
+) -> None:
+    requests = load_moderation_requests(_write_source(tmp_path, name, contents), None)
+
+    assert [request.value for request in requests] == values
+
+
+def test_load_moderation_requests_maps_csv_image_url(tmp_path: Path) -> None:
+    source = _write_source(
+        tmp_path,
+        "moderations.csv",
+        b"custom_id,value,image_url\nkept,text,https://example.com/a.png\n",
+    )
+
+    requests = load_moderation_requests(source, None)
+
+    assert requests[0].custom_id == "kept"
+    assert requests[0].value == "text"
+    assert requests[0].image_urls == ["https://example.com/a.png"]
+
+
+@pytest.mark.parametrize(
+    ("name", "contents", "message"),
+    (
+        ("moderations.csv", b"value,dimensions\none,2\n", "row 1, column 2"),
+        ("moderations.csv", b"custom_id\nkept\n", "CSV row 2"),
+        (
+            "moderations.jsonl",
+            b'{"value":"one","custom_id":"same"}\n{"value":"two","custom_id":"same"}\n',
+            "custom_id",
+        ),
+    ),
+)
+def test_load_moderation_requests_rejects_invalid_input(
+    tmp_path: Path, name: str, contents: bytes, message: str
+) -> None:
+    source = _write_source(tmp_path, name, contents)
+
+    with pytest.raises(click.UsageError, match=message):
+        load_moderation_requests(source, None)
+
+
+@pytest.mark.parametrize(
+    ("name", "contents"),
+    (
+        ("transcriptions.json", b'{"audio_url":"https://example.com/a.mp3","language":"en"}'),
+        ("transcriptions.jsonl", b'{"audio_url":"https://example.com/a.mp3"}\n'),
+        ("transcriptions.csv", b"audio_url,language\nhttps://example.com/a.mp3,en\n"),
+        ("transcriptions.txt", b"https://example.com/a.mp3\n"),
+    ),
+)
+def test_load_transcription_requests_accepts_supported_transports(
+    tmp_path: Path, name: str, contents: bytes
+) -> None:
+    requests = load_transcription_requests(_write_source(tmp_path, name, contents), None)
+
+    assert requests[0].audio_url == "https://example.com/a.mp3"
+    assert requests[0].custom_id == "request-0"
+
+
+@pytest.mark.parametrize(
+    ("contents", "message"),
+    (
+        (b"audio_url,file_id\nu,f\n", "row 1, column 2"),
+        (b"language\nen\n", 'canonical "audio_url" field'),
+        (b"audio_url\n\n", "row 2"),
+    ),
+)
+def test_load_transcription_requests_rejects_invalid_csv(
+    tmp_path: Path, contents: bytes, message: str
+) -> None:
+    source = _write_source(tmp_path, "transcriptions.csv", contents)
+
+    with pytest.raises(click.UsageError, match=message):
+        load_transcription_requests(source, None)
+
+
+@pytest.mark.parametrize(
+    ("name", "contents"),
+    (
+        ("translations.json", b'{"audio_url":"https://example.com/a.mp3"}'),
+        ("translations.jsonl", b'{"audio_url":"https://example.com/a.mp3"}\n'),
+        ("translations.csv", b"audio_url\nhttps://example.com/a.mp3\n"),
+        ("translations.txt", b"https://example.com/a.mp3\n"),
+    ),
+)
+def test_load_translation_requests_accepts_supported_transports(
+    tmp_path: Path, name: str, contents: bytes
+) -> None:
+    requests = load_translation_requests(_write_source(tmp_path, name, contents), None)
+
+    assert requests[0].audio_url == "https://example.com/a.mp3"
+
+
+def test_load_translation_requests_rejects_language_column(tmp_path: Path) -> None:
+    source = _write_source(tmp_path, "translations.csv", b"audio_url,language\nu,en\n")
+
+    with pytest.raises(click.UsageError, match="row 1, column 2"):
+        load_translation_requests(source, None)
+
+
+@pytest.mark.parametrize(
+    ("name", "contents"),
+    (
+        ("videos.json", b'{"prompt":"one","aspect_ratio":"16:9","duration":8}'),
+        ("videos.jsonl", b'{"prompt":"one"}\n{"prompt":"two"}\n'),
+        ("videos.csv", b"prompt,aspect_ratio,duration,resolution\none,16:9,8,1280x720\n"),
+        ("videos.txt", b"one\ntwo\n"),
+    ),
+)
+def test_load_video_requests_accepts_supported_transports(
+    tmp_path: Path, name: str, contents: bytes
+) -> None:
+    requests = load_video_requests(_write_source(tmp_path, name, contents), None)
+
+    assert requests[0].prompt == "one"
+
+
+@pytest.mark.parametrize(
+    ("contents", "message"),
+    (
+        (b"prompt,seed\none,4\n", "row 1, column 2"),
+        (b"prompt,duration\none,long\n", "expected integer"),
+        (b"prompt,duration\none,0\n", "CSV row 2"),
+        (b"aspect_ratio\n16:9\n", 'canonical "prompt" field'),
+        (
+            b'{"prompt":"one","custom_id":"same"}\n{"prompt":"two","custom_id":"same"}\n',
+            "custom_id",
+        ),
+    ),
+)
+def test_load_video_requests_rejects_invalid_input(
+    tmp_path: Path, contents: bytes, message: str
+) -> None:
+    name = "videos.jsonl" if contents.startswith(b"{") else "videos.csv"
+    source = _write_source(tmp_path, name, contents)
+
+    with pytest.raises(click.UsageError, match=message):
+        load_video_requests(source, None)

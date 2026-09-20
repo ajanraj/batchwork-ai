@@ -3,7 +3,7 @@ title: Command-line interface
 description: "Use the batchwork CLI to install, submit, monitor, recover, and automate provider-native batch jobs with agent-friendly JSON output."
 ---
 
-The `batchwork` command lets you submit and manage provider-native batches from the terminal, with no Python required. It works one batch at a time, uses the same canonical text, embedding, and image request models as the Python API, and produces stable JSON output that scripts and coding agents can rely on. It is not a scheduler or multi-batch workflow engine.
+The `batchwork` command lets you submit and manage provider-native batches from the terminal, with no Python required. It works one batch at a time, uses the same canonical request models as the Python API across all eight modalities, and produces stable JSON output that scripts and coding agents can rely on. It is not a scheduler or multi-batch workflow engine.
 
 ## Installation
 
@@ -54,8 +54,8 @@ For streaming `run`, retain the first `job` envelope immediately. If incremental
 
 | Goal | Command | Network or mutation behavior |
 | --- | --- | --- |
-| Create and return | `submit {text,embeddings,images} SOURCE` | One provider submission |
-| Create through retrieval | `run {text,embeddings,images} SOURCE` | Submit → wait → results |
+| Create and return | `submit {text,embeddings,images,image-edits,moderations,transcriptions,translations,videos} SOURCE` | One provider submission |
+| Create through retrieval | `run {text,embeddings,images,image-edits,moderations,transcriptions,translations,videos} SOURCE` | Submit → wait → results |
 | Observe once | `status JOB` | One safe status refresh |
 | Wait locally | `wait JOB` | Polls safe reads until terminal/timeout |
 | Retrieve once | `results JOB` | One refresh, then one terminal retrieval |
@@ -88,9 +88,9 @@ Creation accepts one regular file or `-` for stdin:
 - `json`: one canonical request object or non-empty array;
 - `jsonl`: one canonical request object per non-empty line;
 - `csv`: documented scalar fields only;
-- `text`: one prompt/value per non-whitespace line.
+- `text`: one prompt, value, hosted audio URL, or video prompt per non-whitespace line (not supported for image edits).
 
-Known extensions select a format. stdin and unknown extensions require `--format`; Batchwork never sniffs content. JSON and JSONL map directly to `BatchRequest`, `BatchEmbeddingRequest`, or `BatchImageRequest`. The entire source is parsed, normalized, and validated before provider work. Errors identify JSON index, JSONL line, CSV row/column, or text line.
+Known extensions select a format. stdin and unknown extensions require `--format`; Batchwork never sniffs content. JSON and JSONL map directly to the selected modality's canonical request type (`BatchRequest`, `BatchEmbeddingRequest`, `BatchImageRequest`, `BatchImageEditRequest`, `BatchModerationRequest`, `BatchTranscriptionRequest`, `BatchTranslationRequest`, or `BatchVideoRequest`). The entire source is parsed, normalized, and validated before provider work. Errors identify JSON index, JSONL line, CSV row/column, or text line.
 
 Explicit `custom_id` values are preserved. Missing IDs become `request-0`, `request-1`, and so on. Duplicate and explicit/generated collisions fail locally. Correlate results by `custom_id`, never output order.
 
@@ -103,10 +103,15 @@ Modality flags are batch defaults beneath non-null per-record canonical values:
 - Text: `--system`, `--max-output-tokens`, sampling/penalty controls, repeatable `--stop`, literal `--tool-choice`, and `--endpoint`.
 - Embeddings: `--dimensions`.
 - Images: `--n`, `--aspect-ratio`, `--seed`, and `--size`.
+- Image edits: `--n` and `--size`; masks are per-request only.
+- Moderations: none.
+- Transcriptions: `--language` and repeatable `--timestamp-granularity`.
+- Translations: repeatable `--timestamp-granularity`.
+- Videos: `--aspect-ratio`, `--duration`, and `--resolution`.
 
 Use repeatable `--batch-metadata KEY=VALUE` only for non-secret provider-retained metadata. Provider option keys are exact and case-sensitive. Inline `--provider-options` accepts the selected provider's inner JSON object; prefer `--provider-options-file` for nested values. Command options form a shallow base and record keys win. Unknown keys fail except Together's documented passthrough; canonical/provider collisions always fail.
 
-The soft volume gate requires explicit `--allow-large-batch` above 10,000 requests, 50 MiB serialized upload, or 100 requested images. It does not bypass hard package/provider limits.
+The soft volume gate requires explicit `--allow-large-batch` above 10,000 requests, 50 MiB serialized upload, 100 requested images, or 20 requested videos. It does not bypass hard package/provider limits.
 
 ## Output modes
 
@@ -139,3 +144,5 @@ batchwork --json results BW_RECORD_ID --output-dir ./generated-images
 ```
 
 The target must be absent or an empty non-symlink directory before remote work. Batchwork writes images and `manifest.json` atomically, never overwrites, and preserves completed files after later failure. Inline data wins over a returned URL. Downloads are bounded HTTPS fetches that never forward provider credentials or configured headers. See [Image generation](/docs/modalities/images).
+
+`--output-dir` is images-only. Video results are signed URLs that expire about one hour after completion and are never materialized; audio inputs for transcriptions and translations must be hosted URLs.

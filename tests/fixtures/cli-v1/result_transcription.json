@@ -1,0 +1,1 @@
+{"schema_version":1,"type":"result","job":"bw_0123456789abcdef0123456789abcdef","result":{"custom_id":"transcription-0","status":"succeeded","segments":[{"text":"Hello world.","start_second":0.0,"end_second":1.2}],"text":"Hello world."}}

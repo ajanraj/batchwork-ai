@@ -33,11 +33,11 @@ No. Batchwork uses HTTPX and Pydantic directly. The optional Redis store require
 
 ## Which providers support embeddings and image generation?
 
-Embeddings: OpenAI, Google Gemini, and Mistral. Image generation: OpenAI, Google Gemini, and xAI. All seven providers support text output.
+Embeddings: OpenAI, Google Gemini, and Mistral. Image generation: OpenAI, Google Gemini, and xAI. Image edits: OpenAI and xAI. Moderation: OpenAI and Mistral. Transcription: Groq, Mistral, and Together AI. Translation: Groq and Together AI. Video: xAI only. All eight providers support text output.
 
 ## Does “Images: No” mean a provider cannot read images?
 
-No. Output modality and input media are separate. OpenAI, Anthropic, Google, Groq, Mistral, Together AI, and xAI have different text-request image-input paths even when image generation is unsupported.
+No. Output modality and input media are separate. OpenAI, Azure OpenAI, Anthropic, Google, Groq, Mistral, Together AI, and xAI have different text-request image-input paths even when image generation is unsupported.
 
 ## What are `provider_options`?
 

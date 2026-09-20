@@ -5,7 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from batchwork.body import build_embedding_bodies, build_image_bodies, build_text_bodies
+from batchwork.body import (
+    build_embedding_bodies,
+    build_image_bodies,
+    build_text_bodies,
+    wire_provider,
+)
 from batchwork.errors import BatchworkError, UnsupportedProviderError
 from batchwork.types import (
     BatchDefaults,
@@ -1319,7 +1324,7 @@ def test_strict_text_provider_options_reject_unknown_keys(provider: BatchProvide
             [
                 {
                     "prompt": "hello",
-                    "providerOptions": {provider.value: {"unknownOption": True}},
+                    "providerOptions": {wire_provider(provider).value: {"unknownOption": True}},
                 }
             ],
             strict=True,
@@ -1612,3 +1617,21 @@ def test_default_request_limit_is_fifty_thousand_but_can_be_overridden() -> None
     with pytest.raises(BatchworkError, match="50000 request limit"):
         build_text_bodies(BatchProvider.OPENAI, "model", requests)
     assert BatchLimits(max_requests=50_001).max_requests == 50_001
+
+
+def test_azure_text_bodies_match_openai_wire_format() -> None:
+    request = BatchRequest(
+        prompt="hello",
+        provider_options={"openai": {"reasoningEffort": "low"}},
+    )
+    azure = build_text_bodies(BatchProvider.AZURE, "gpt-4o-batch", [request])
+    openai = build_text_bodies(BatchProvider.OPENAI, "gpt-4o-batch", [request])
+    assert azure == openai
+    assert azure[0].endpoint == "/v1/chat/completions"
+
+
+def test_azure_is_text_only() -> None:
+    with pytest.raises(UnsupportedProviderError, match="batch embeddings"):
+        build_embedding_bodies(BatchProvider.AZURE, "embed", [BatchEmbeddingRequest(value="hello")])
+    with pytest.raises(UnsupportedProviderError, match="batch image"):
+        build_image_bodies(BatchProvider.AZURE, "image", [{"prompt": "x"}])

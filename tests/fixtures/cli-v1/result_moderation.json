@@ -1,0 +1,1 @@
+{"schema_version":1,"type":"result","job":"bw_0123456789abcdef0123456789abcdef","result":{"custom_id":"moderation-0","status":"succeeded","moderation":{"flagged":true,"categories":{"violence":true},"category_scores":{"violence":0.97}}}}

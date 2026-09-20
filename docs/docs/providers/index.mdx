@@ -1,21 +1,22 @@
 ---
 title: Providers
-description: "Compare provider modalities, input media, batch transport, metadata fields, and webhook behavior across all seven adapters."
+description: "Compare provider modalities, input media, batch transport, metadata fields, and webhook behavior across all eight adapters."
 ---
 
-Batchwork exposes one lifecycle across seven provider-native batch APIs. The provider still controls models, pricing, limits, processing time, and supported request features.
+Batchwork exposes one lifecycle across eight provider-native batch APIs. The provider still controls models, pricing, limits, processing time, and supported request features.
 
 ## Output modalities
 
-| Provider | Text | Embeddings | Image generation |
-| --- | --- | --- | --- |
-| [OpenAI](/docs/providers/openai) | Yes | Yes | Yes |
-| [Anthropic](/docs/providers/anthropic) | Yes | No | No |
-| [Google Gemini](/docs/providers/google) | Yes | Yes | Yes |
-| [Groq](/docs/providers/groq) | Yes | No | No |
-| [Mistral](/docs/providers/mistral) | Yes | Yes | No |
-| [Together AI](/docs/providers/together) | Yes | No | No |
-| [xAI](/docs/providers/xai) | Yes | No | Yes |
+| Provider | Text | Embeddings | Image generation | Image edits | Moderation | Transcription | Translation | Video |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| [OpenAI](/docs/providers/openai) | Yes | Yes | Yes | Yes | Yes | No | No | No |
+| [Azure OpenAI](/docs/providers/azure) | Yes | No | No | No | No | No | No | No |
+| [Anthropic](/docs/providers/anthropic) | Yes | No | No | No | No | No | No | No |
+| [Google Gemini](/docs/providers/google) | Yes | Yes | Yes | No | No | No | No | No |
+| [Groq](/docs/providers/groq) | Yes | No | No | No | No | Yes | Yes | No |
+| [Mistral](/docs/providers/mistral) | Yes | Yes | No | No | Yes | Yes | No | No |
+| [Together AI](/docs/providers/together) | Yes | No | No | No | No | Yes | Yes | No |
+| [xAI](/docs/providers/xai) | Yes | No | Yes | Yes | No | No | No | Yes |
 
 ## Provider options
 
@@ -33,6 +34,8 @@ Exact text option keys:
 - xAI: `include`, `logprobs`, `previousResponseId`, `reasoningEffort`, `reasoningSummary`, `store`, `topLogprobs`.
 - Together: provider-owned keys pass through except reserved `custom_id`, `customId`, `input`, `messages`, `model`, `prompt`, and `stream`.
 
+Azure OpenAI reuses the OpenAI serializer: its `provider_options` are keyed under `openai` and accept the OpenAI text option keys above.
+
 Treat these options as trusted configuration, not end-user input. Provider APIs remain authoritative for model-specific and evolving constraints; Batchwork validates only constraints it can decide locally before upload.
 
 This matrix describes generated output. Text requests can accept additional media inputs.
@@ -42,6 +45,7 @@ This matrix describes generated output. Text requests can accept additional medi
 | Provider | Images | PDFs/files | Audio | Direct provider URLs |
 | --- | --- | --- | --- | --- |
 | OpenAI | Yes | Responses PDFs/files | Supported forms | Images; PDFs for Responses |
+| Azure OpenAI | Yes | Responses PDFs/files | Supported forms | Images; PDFs for Responses |
 | Anthropic | Yes | PDFs/documents | No | Images and PDFs |
 | Google | Yes | Inline/provider files | Supported inline forms | Constrained Files and YouTube URLs |
 | Groq | Yes | No | No | Images |
@@ -56,6 +60,7 @@ Provider/model support applies. See [Text and messages](/docs/modalities/text) a
 | Provider | Submission | Results |
 | --- | --- | --- |
 | OpenAI | JSONL file upload | Output and error JSONL files |
+| Azure OpenAI | JSONL file upload | Output and error JSONL files |
 | Anthropic | Inline Message Batch | Same-origin JSONL result URL |
 | Google | Inline long-running operation | Inline operation response only |
 | Groq | JSONL file upload | Output and error JSONL files |
@@ -67,9 +72,9 @@ Provider/model support applies. See [Text and messages](/docs/modalities/text) a
 
 The `metadata=` submission argument is not supported uniformly. Unsupported providers reject it locally before upload or batch creation.
 
-| Forwarded                          | Rejected               |
-| ---------------------------------- | ---------------------- |
-| OpenAI, Groq, Mistral, Together AI | Anthropic, Google, xAI |
+| Forwarded                                        | Rejected               |
+| ------------------------------------------------ | ---------------------- |
+| OpenAI, Azure OpenAI, Groq, Mistral, Together AI | Anthropic, Google, xAI |
 
 Request-level provider metadata may still be available through `provider_options`. Google uses provider request metadata internally to preserve `custom_id` correlation.
 

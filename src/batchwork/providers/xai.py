@@ -18,6 +18,7 @@ from batchwork.types import (
     BatchProvider,
     BatchResult,
     BatchSnapshot,
+    BatchVideo,
     ProviderCredentials,
 )
 
@@ -42,6 +43,35 @@ _TOKEN_FINGERPRINT_LENGTH = 12
 
 def _token_fingerprint(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()[:_TOKEN_FINGERPRINT_LENGTH]
+
+
+def _videos_from_completion(completion: object) -> list[BatchVideo]:
+    """Read videos from an xAI video completion (`{video: {url, duration}}`,
+    flat `{url, duration}`, or a `data` list like images)."""
+
+    if not is_string_mapping(completion):
+        return []
+    raw_data = completion.get("data")
+    sources = raw_data if isinstance(raw_data, Sequence) else [completion]
+    videos: list[BatchVideo] = []
+    for source in sources:
+        if not is_string_mapping(source):
+            continue
+        video = source.get("video")
+        nested = video if is_string_mapping(video) else {}
+        url = nested.get("url", source.get("url"))
+        if not isinstance(url, str):
+            continue
+        duration = nested.get("duration", source.get("duration"))
+        videos.append(
+            BatchVideo(
+                url=url,
+                duration_seconds=float(duration)
+                if isinstance(duration, (int, float)) and not isinstance(duration, bool)
+                else None,
+            )
+        )
+    return videos
 
 
 def _pagination_failure(message: str) -> ProviderFailureError:
@@ -120,7 +150,7 @@ class XAIAdapter:
                 "body": {key: value for key, value in item.body.items() if key != "stream"},
                 "custom_id": item.custom_id,
                 "method": "POST",
-                "url": endpoint,
+                "url": item.endpoint or endpoint,
             }
             for item in built
         ]
@@ -238,8 +268,18 @@ class XAIAdapter:
         completion = response.get("chat_get_completion")
         if completion is None and response:
             completion = next(iter(response.values()))
+        # `batch_result.response` is keyed by operation type; the key tells
+        # video ops apart from image ops (a video completion's `url` would
+        # otherwise read as a hosted image).
+        op_key = next(iter(response.keys()), None)
+        is_video = (
+            "chat_get_completion" not in response and op_key is not None and "video" in op_key
+        )
         images: list[BatchImage] = []
-        if is_string_mapping(completion):
+        videos: list[BatchVideo] = []
+        if is_video:
+            videos = _videos_from_completion(completion)
+        elif is_string_mapping(completion):
             raw_data = completion.get("data")
             sources = raw_data if isinstance(raw_data, Sequence) else [completion]
             for source in sources:
@@ -261,6 +301,7 @@ class XAIAdapter:
                 "response": completion,
                 "text": text_from_body(completion),
                 "images": images or None,
+                "videos": videos or None,
                 "usage": usage_from_body(completion),
             }
         )

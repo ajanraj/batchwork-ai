@@ -190,6 +190,33 @@ def test_batch_ref_model_validation_hides_sensitive_inputs() -> None:
     assert caught.value.errors()[0]["input"] == "<redacted>"
 
 
+def test_image_edit_request_image_refs_discriminate_by_field() -> None:
+    request = batchwork.BatchImageEditRequest.model_validate(
+        {
+            "prompt": "edit",
+            "images": [{"imageUrl": "https://a/one.png"}, {"file_id": "file-2"}],
+            "mask": {"imageUrl": "https://a/mask.png"},
+        }
+    )
+    assert isinstance(request.images[0], batchwork.BatchImageUrlRef)
+    assert isinstance(request.images[1], batchwork.BatchImageFileRef)
+    assert isinstance(request.mask, batchwork.BatchImageUrlRef)
+
+    with pytest.raises(ValidationError):
+        batchwork.BatchImageEditRequest.model_validate(
+            {"prompt": "edit", "images": [{"unknown": "x"}]}
+        )
+
+
+def test_moderation_request_requires_value_or_image_urls() -> None:
+    assert batchwork.BatchModerationRequest(value="hi").value == "hi"
+    assert batchwork.BatchModerationRequest.model_validate(
+        {"imageUrls": ["https://a/one.png"]}
+    ).image_urls == ["https://a/one.png"]
+    with pytest.raises(ValidationError, match=r"value.*imageUrls"):
+        batchwork.BatchModerationRequest()
+
+
 def test_provider_credentials_repr_excludes_secrets() -> None:
     credentials = ProviderCredentials(
         api_key="super-secret",

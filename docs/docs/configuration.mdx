@@ -30,23 +30,25 @@ model = ModelSpec(
 
 ## Supported providers
 
-| Provider | Text | Embeddings | Image generation |
-| --- | --- | --- | --- |
-| [OpenAI](/docs/providers/openai) | Yes | Yes | Yes |
-| [Anthropic](/docs/providers/anthropic) | Yes | No | No |
-| [Google](/docs/providers/google) | Yes | Yes | Yes |
-| [Groq](/docs/providers/groq) | Yes | No | No |
-| [Mistral](/docs/providers/mistral) | Yes | Yes | No |
-| [Together AI](/docs/providers/together) | Yes | No | No |
-| [xAI](/docs/providers/xai) | Yes | No | Yes |
+| Provider | Text | Embeddings | Image generation | Image edits | Moderation | Transcription | Translation | Video |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| [OpenAI](/docs/providers/openai) | Yes | Yes | Yes | Yes | Yes | No | No | No |
+| [Azure OpenAI](/docs/providers/azure) | Yes | No | No | No | No | No | No | No |
+| [Anthropic](/docs/providers/anthropic) | Yes | No | No | No | No | No | No | No |
+| [Google](/docs/providers/google) | Yes | Yes | Yes | No | No | No | No | No |
+| [Groq](/docs/providers/groq) | Yes | No | No | No | No | Yes | Yes | No |
+| [Mistral](/docs/providers/mistral) | Yes | Yes | No | No | Yes | Yes | No | No |
+| [Together AI](/docs/providers/together) | Yes | No | No | No | No | Yes | Yes | No |
+| [xAI](/docs/providers/xai) | Yes | No | Yes | Yes | No | No | No | Yes |
 
-Selecting an unsupported modality raises `UnsupportedProviderError` before a provider request is submitted. The table describes generated output. All seven providers accept image inputs for supported text models; see the [input-media matrix](/docs/providers#text-request-input-media).
+Selecting an unsupported modality raises `UnsupportedProviderError` before a provider request is submitted. The table describes generated output. All eight providers accept image inputs for supported text models; see the [input-media matrix](/docs/providers#text-request-input-media).
 
 ## Submission and results
 
 | Provider | Submission | Results | Batch `metadata` |
 | --- | --- | --- | --- |
 | OpenAI | JSONL file upload | Output/error JSONL files | Forwarded |
+| Azure OpenAI | JSONL file upload | Output/error JSONL files | Forwarded |
 | Anthropic | Inline Message Batch | Same-origin JSONL URL | Ignored |
 | Google | Inline operation | Inline response only | Ignored |
 | Groq | JSONL file upload | Output/error JSONL files | Forwarded |
@@ -61,6 +63,7 @@ See the [provider overview](/docs/providers) for accepted input media and native
 | Provider | API key | Base URL override |
 | --- | --- | --- |
 | Anthropic | `ANTHROPIC_API_KEY` | `ANTHROPIC_BASE_URL` |
+| Azure OpenAI | `AZURE_API_KEY` or `AZURE_OPENAI_API_KEY` | `AZURE_BASE_URL` or `AZURE_RESOURCE_NAME` |
 | Google | `GOOGLE_GENERATIVE_AI_API_KEY` or `GEMINI_API_KEY` | `GOOGLE_GENERATIVE_AI_BASE_URL` |
 | Groq | `GROQ_API_KEY` | `GROQ_BASE_URL` |
 | Mistral | `MISTRAL_API_KEY` | `MISTRAL_BASE_URL` |
@@ -68,7 +71,7 @@ See the [provider overview](/docs/providers) for accepted input media and native
 | Together AI | `TOGETHER_API_KEY` | `TOGETHER_BASE_URL` |
 | xAI | `XAI_API_KEY` | `XAI_BASE_URL` |
 
-When both Google key variables are present, `GOOGLE_GENERATIVE_AI_API_KEY` takes precedence.
+When both Google key variables are present, `GOOGLE_GENERATIVE_AI_API_KEY` takes precedence; `AZURE_API_KEY` likewise takes precedence over `AZURE_OPENAI_API_KEY`. Azure resolves its resource endpoint from `AZURE_RESOURCE_NAME` when no base URL is set.
 
 ## CLI profiles and local continuity
 
@@ -143,5 +146,5 @@ These are client-side safeguards. Providers may enforce lower limits. Notable re
 - Google image batches generate exactly one image per request (`n=1`).
 - Google file-mode batch results are not supported; use inline results.
 - Imagen models are outside Batchwork's batch image scope.
-- OpenAI image batches support generation through `/v1/images/generations`; image editing is outside `batch_images()`.
-- xAI image result URLs are signed and short-lived; consume them promptly.
+- OpenAI image batches support generation through `/v1/images/generations` and editing through `batch_image_edits()`.
+- xAI image and video result URLs are signed and short-lived; consume them promptly.

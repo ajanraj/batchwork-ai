@@ -134,3 +134,15 @@ def test_machine_contract_serializes_utc_timestamps_with_z() -> None:
 
     assert datetime(2026, 7, 19, 12, tzinfo=UTC).isoformat() not in document
     assert "2026-07-19T12:00:00Z" in document
+
+
+def test_foundation_fixtures_cover_new_modalities_and_azure() -> None:
+    documents = fixture_documents()
+
+    video_job = json.loads(documents["job_videos.json"])["job"]
+    assert video_job["provider"] == "azure"
+    assert video_job["modality"] == "videos"
+    assert "moderation" in json.loads(documents["result_moderation.json"])["result"]
+    transcription = json.loads(documents["result_transcription.json"])["result"]
+    assert "text" in transcription and "segments" in transcription
+    assert "videos" in json.loads(documents["result_videos.json"])["result"]

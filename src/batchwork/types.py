@@ -72,6 +72,7 @@ class BatchworkModel(BaseModel):
 
 class BatchProvider(StrEnum):
     ANTHROPIC = "anthropic"
+    AZURE = "azure"
     GOOGLE = "google"
     GROQ = "groq"
     MISTRAL = "mistral"
@@ -498,6 +499,106 @@ class BatchImageDefaults(BatchworkModel):
     size: str | None = Field(default=None, pattern=r"^\d+x\d+$")
 
 
+class BatchImageFileRef(BatchworkModel):
+    file_id: str = Field(min_length=1)
+
+
+class BatchImageUrlRef(BatchworkModel):
+    image_url: str = Field(min_length=1)
+
+
+BatchImageRef: TypeAlias = BatchImageFileRef | BatchImageUrlRef
+
+
+class BatchImageEditRequest(BatchworkModel):
+    prompt: str = Field(min_length=1)
+    images: list[BatchImageRef] = Field(min_length=1)
+    custom_id: str | None = None
+    mask: BatchImageRef | None = None
+    n: int | None = Field(default=None, ge=1)
+    provider_options: ProviderOptions | None = None
+    size: str | None = Field(default=None, pattern=r"^\d+x\d+$")
+
+
+class BatchImageEditDefaults(BatchworkModel):
+    mask: BatchImageRef | None = None
+    n: int = Field(default=1, ge=1)
+    provider_options: ProviderOptions | None = None
+    size: str | None = Field(default=None, pattern=r"^\d+x\d+$")
+
+
+class BatchTranscriptionRequest(BatchworkModel):
+    audio_url: str = Field(min_length=1)
+    custom_id: str | None = None
+    language: str | None = None
+    provider_options: ProviderOptions | None = None
+    timestamp_granularities: list[Literal["segment", "word"]] | None = None
+
+
+class BatchTranscriptionDefaults(BatchworkModel):
+    language: str | None = None
+    provider_options: ProviderOptions | None = None
+    timestamp_granularities: list[Literal["segment", "word"]] | None = None
+
+
+class BatchTranscriptionSegment(BatchworkModel):
+    text: str
+    start_second: float | None = None
+    end_second: float | None = None
+
+
+class BatchTranslationRequest(BatchworkModel):
+    audio_url: str = Field(min_length=1)
+    custom_id: str | None = None
+    provider_options: ProviderOptions | None = None
+    timestamp_granularities: list[Literal["segment", "word"]] | None = None
+
+
+class BatchTranslationDefaults(BatchworkModel):
+    provider_options: ProviderOptions | None = None
+    timestamp_granularities: list[Literal["segment", "word"]] | None = None
+
+
+class BatchVideoRequest(BatchworkModel):
+    prompt: str = Field(min_length=1)
+    aspect_ratio: str | None = Field(default=None, pattern=r"^\d+:\d+$")
+    custom_id: str | None = None
+    duration: int | None = Field(default=None, ge=1)
+    provider_options: ProviderOptions | None = None
+    resolution: str | None = Field(default=None, pattern=r"^\d+x\d+$")
+
+
+class BatchVideoDefaults(BatchworkModel):
+    aspect_ratio: str | None = Field(default=None, pattern=r"^\d+:\d+$")
+    duration: int | None = Field(default=None, ge=1)
+    provider_options: ProviderOptions | None = None
+    resolution: str | None = Field(default=None, pattern=r"^\d+x\d+$")
+
+
+class BatchVideo(BatchworkModel):
+    url: str
+    duration_seconds: float | None = None
+
+
+class BatchModerationRequest(BatchworkModel):
+    custom_id: str | None = None
+    image_urls: list[str] | None = None
+    provider_options: ProviderOptions | None = None
+    value: str | None = None
+
+    @model_validator(mode="after")
+    def _has_input(self) -> BatchModerationRequest:
+        if self.value is None and not self.image_urls:
+            raise ValueError("`value` or `imageUrls` is required")
+        return self
+
+
+class BatchModeration(BatchworkModel):
+    flagged: bool
+    categories: dict[str, bool] = Field(default_factory=dict)
+    category_scores: dict[str, float] = Field(default_factory=dict)
+
+
 class BatchStatus(StrEnum):
     VALIDATING = "validating"
     IN_PROGRESS = "in_progress"
@@ -571,9 +672,12 @@ class BatchResult(BatchworkModel):
     embedding: list[float] | None = None
     error: BatchResultError | None = None
     images: list[BatchImage] | None = None
+    moderation: BatchModeration | None = None
     response: JsonValue | None = None
+    segments: list[BatchTranscriptionSegment] | None = None
     text: str | None = None
     usage: BatchUsage | None = None
+    videos: list[BatchVideo] | None = None
 
     @model_validator(mode="after")
     def _error_matches_status(self) -> BatchResult:
@@ -671,8 +775,15 @@ __all__ = [
     "BatchEmbeddingRequestSettings",
     "BatchImage",
     "BatchImageDefaults",
+    "BatchImageEditDefaults",
+    "BatchImageEditRequest",
+    "BatchImageFileRef",
+    "BatchImageRef",
     "BatchImageRequest",
+    "BatchImageUrlRef",
     "BatchLimits",
+    "BatchModeration",
+    "BatchModerationRequest",
     "BatchProvider",
     "BatchRef",
     "BatchRequest",
@@ -683,7 +794,15 @@ __all__ = [
     "BatchResultStatus",
     "BatchSnapshot",
     "BatchStatus",
+    "BatchTranscriptionDefaults",
+    "BatchTranscriptionRequest",
+    "BatchTranscriptionSegment",
+    "BatchTranslationDefaults",
+    "BatchTranslationRequest",
     "BatchUsage",
+    "BatchVideo",
+    "BatchVideoDefaults",
+    "BatchVideoRequest",
     "ContentToolOutput",
     "CustomPart",
     "DeprecatedToolOutputFileDataPart",

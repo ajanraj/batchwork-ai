@@ -8,7 +8,7 @@ import math
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Final, Literal, TypeAlias
+from typing import Annotated, Final, Literal, TypeAlias, get_args
 
 from pydantic import (
     AfterValidator,
@@ -24,12 +24,15 @@ from pydantic import (
 
 from batchwork.types import (
     BatchImage,
+    BatchModeration,
     BatchProvider,
     BatchRequestCounts,
     BatchResult,
     BatchResultStatus,
     BatchSnapshot,
     BatchStatus,
+    BatchTranscriptionSegment,
+    BatchVideo,
 )
 
 SCHEMA_VERSION = 1
@@ -38,7 +41,17 @@ SCHEMA_PATH = REPOSITORY_ROOT / "docs/public/schemas/batchwork-cli-v1.schema.jso
 DOC_PATH = REPOSITORY_ROOT / "docs/docs/reference/cli-machine-schema.mdx"
 FIXTURE_DIRECTORY = REPOSITORY_ROOT / "tests/fixtures/cli-v1"
 
-Modality: TypeAlias = Literal["text", "embeddings", "images"]
+Modality: TypeAlias = Literal[
+    "text",
+    "embeddings",
+    "images",
+    "image-edits",
+    "moderations",
+    "transcriptions",
+    "translations",
+    "videos",
+]
+MODALITIES: Final = get_args(Modality)
 RecordId: TypeAlias = Annotated[str, Field(pattern=r"^bw_[0-9a-f]{32}$")]
 Sha256Hex: TypeAlias = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 RoutingFingerprint: TypeAlias = Sha256Hex
@@ -598,8 +611,51 @@ def _foundation_envelopes() -> dict[str, Envelope]:
         output_dir="/home/example/output",
         images=[image_entry],
     )
+    video_job = Job(
+        record_id="bw_aaaabbbbccccddddeeeeffff00001111",
+        name="example-videos",
+        provider=BatchProvider.AZURE,
+        provider_job_id="batch_azure_videos",
+        provider_reference="azure:batch_azure_videos",
+        routing_fingerprint="3" * 64,
+        modality="videos",
+        model="azure/sora-2",
+        status=BatchStatus.COMPLETED,
+        request_counts=counts,
+        registered_at=timestamp,
+        provider_created_at=timestamp,
+        completed_at=timestamp,
+        terminal_at=timestamp,
+        last_refreshed_at=timestamp,
+    )
+    moderation_result = BatchResult(
+        custom_id="moderation-0",
+        status=BatchResultStatus.SUCCEEDED,
+        moderation=BatchModeration(
+            flagged=True,
+            categories={"violence": True},
+            category_scores={"violence": 0.97},
+        ),
+    )
+    transcription_result = BatchResult(
+        custom_id="transcription-0",
+        status=BatchResultStatus.SUCCEEDED,
+        text="Hello world.",
+        segments=[BatchTranscriptionSegment(text="Hello world.", start_second=0.0, end_second=1.2)],
+    )
+    video_result = BatchResult(
+        custom_id="video-0",
+        status=BatchResultStatus.SUCCEEDED,
+        videos=[BatchVideo(url="https://example.com/video.mp4", duration_seconds=8.0)],
+    )
     return {
         "job.json": JobEnvelope(job=job),
+        "job_videos.json": JobEnvelope(job=video_job),
+        "result_moderation.json": ResultEnvelope(job=record_id, result=moderation_result),
+        "result_transcription.json": ResultEnvelope(job=record_id, result=transcription_result),
+        "result_videos.json": ResultEnvelope(
+            job="bw_aaaabbbbccccddddeeeeffff00001111", result=video_result
+        ),
         "snapshot.json": SnapshotEnvelope(job=record_id, snapshot=snapshot),
         "result.json": ResultEnvelope(
             job=record_id,

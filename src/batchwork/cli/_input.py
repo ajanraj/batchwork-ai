@@ -5,7 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from io import StringIO
@@ -16,7 +16,17 @@ import click
 from pydantic import ValidationError
 
 from batchwork._limits import MAX_RECORD_BYTES, MAX_REQUESTS, MAX_SOURCE_BYTES
-from batchwork.types import BatchEmbeddingRequest, BatchImageRequest, BatchRequest
+from batchwork.types import (
+    BatchEmbeddingRequest,
+    BatchImageEditRequest,
+    BatchImageRequest,
+    BatchModerationRequest,
+    BatchRequest,
+    BatchTranscriptionRequest,
+    BatchTranslationRequest,
+    BatchVideoRequest,
+    BatchworkModel,
+)
 
 from ._contract import KnownErrorCode
 from ._failures import CliUsageError
@@ -75,7 +85,17 @@ _CSV_FIELDS = {
     "top_p": _CsvField(_finite_float, "finite number"),
 }
 
-_RequestT = TypeVar("_RequestT", BatchRequest, BatchEmbeddingRequest, BatchImageRequest)
+_RequestT = TypeVar(
+    "_RequestT",
+    BatchRequest,
+    BatchEmbeddingRequest,
+    BatchImageRequest,
+    BatchImageEditRequest,
+    BatchModerationRequest,
+    BatchTranscriptionRequest,
+    BatchTranslationRequest,
+    BatchVideoRequest,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,9 +230,7 @@ def _read_source(source: Path, stdin: BinaryIO | None, input_format: InputFormat
 
 def _conflicting_alias(
     document: object,
-    model: (
-        type[BatchRequest] | type[BatchEmbeddingRequest] | type[BatchImageRequest]
-    ) = BatchRequest,
+    model: type[BatchworkModel] = BatchRequest,
 ) -> tuple[str, str] | None:
     if not isinstance(document, Mapping):
         return None
@@ -626,5 +644,419 @@ def load_text_requests(
         InputFormat.JSON: _json_requests,
         InputFormat.JSONL: _jsonl_requests,
         InputFormat.TEXT: _text_requests,
+    }
+    return _normalize_ids(parsers[selected](contents))
+
+
+def _csv_rows(
+    contents: str,
+    *,
+    allowed: set[str],
+    required: str | None,
+) -> Iterator[tuple[int, dict[str, str]]]:
+    """Yield ``(row_number, fields)`` pairs enforcing the shared CSV contract."""
+    reader = csv.reader(StringIO(contents, newline=""), strict=True)
+    try:
+        header = next(reader)
+    except StopIteration as error:
+        raise _usage("SOURCE must contain a CSV header row.") from error
+    except csv.Error as error:
+        raise _usage(f"Invalid CSV header at row 1: {error}.", code="input_parse_failed") from error
+    seen: set[str] = set()
+    for column, name in enumerate(header, start=1):
+        if name in seen:
+            raise _usage(f'Duplicate CSV header "{name}" at row 1, column {column}.')
+        seen.add(name)
+        if name not in allowed:
+            raise _usage(f'Unknown CSV header "{name}" at row 1, column {column}.')
+    if required is not None and required not in seen:
+        raise _usage(
+            f'CSV header at row 1, column 1 must include the canonical "{required}" field.'
+        )
+    try:
+        for row_number, row in enumerate(reader, start=2):
+            if len(row) != len(header):
+                column = header[len(row)] if len(row) < len(header) else str(len(header) + 1)
+                raise _usage(
+                    f"Invalid CSV record at row {row_number}, column {column}: "
+                    f"expected {len(header)} columns, received {len(row)}."
+                )
+            fields = {
+                name: value
+                for name, value in zip(header, row, strict=True)
+                if value != "" or name == required
+            }
+            yield row_number, fields
+    except csv.Error as error:
+        raise _usage(
+            f"Invalid CSV record at row {reader.line_num}: {error}.", code="input_parse_failed"
+        ) from error
+
+
+def _csv_integer(fields: Mapping[str, str], name: str, row_number: int) -> int | None:
+    value = fields.get(name)
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except ValueError as error:
+        raise _usage(
+            f"Invalid CSV record at row {row_number}, column {name}: expected integer."
+        ) from error
+
+
+def _finish_csv_requests(
+    parsed: list[_ParsedRequest[_RequestT]],
+) -> list[_ParsedRequest[_RequestT]]:
+    if not parsed:
+        raise _usage("SOURCE must contain at least one CSV request row.")
+    return parsed
+
+
+def _validate_image_edit_request(
+    document: object, coordinate: str
+) -> _ParsedRequest[BatchImageEditRequest]:
+    return _validate_request(
+        document,
+        coordinate,
+        BatchImageEditRequest,
+        label="image edit request",
+    )
+
+
+def _image_edit_json_requests(contents: str) -> list[_ParsedRequest[BatchImageEditRequest]]:
+    return _requests_from_json(
+        contents,
+        _validate_image_edit_request,
+        empty_item="JSON image edit request object",
+    )
+
+
+def _image_edit_jsonl_requests(contents: str) -> list[_ParsedRequest[BatchImageEditRequest]]:
+    return _requests_from_jsonl(contents, _validate_image_edit_request)
+
+
+def _image_edit_csv_requests(contents: str) -> list[_ParsedRequest[BatchImageEditRequest]]:
+    parsed: list[_ParsedRequest[BatchImageEditRequest]] = []
+    rows = _csv_rows(
+        contents,
+        allowed={
+            "custom_id",
+            "file_id",
+            "image_url",
+            "mask_file_id",
+            "mask_url",
+            "n",
+            "prompt",
+            "size",
+        },
+        required="prompt",
+    )
+    for row_number, fields in rows:
+        _ensure_request_slot(parsed, f"CSV row {row_number}")
+        sources = [name for name in ("image_url", "file_id") if fields.get(name)]
+        if len(sources) != 1:
+            raise _usage(
+                f'Invalid CSV record at row {row_number}: exactly one of "image_url" or '
+                '"file_id" is required.'
+            )
+        masks = [name for name in ("mask_url", "mask_file_id") if fields.get(name)]
+        if len(masks) > 1:
+            raise _usage(
+                f'Invalid CSV record at row {row_number}: at most one of "mask_url" or '
+                '"mask_file_id" is allowed.'
+            )
+        image = (
+            {"file_id": fields["file_id"]}
+            if fields.get("file_id")
+            else {"image_url": fields["image_url"]}
+        )
+        document: dict[str, object] = {"prompt": fields["prompt"], "images": [image]}
+        if fields.get("mask_file_id"):
+            document["mask"] = {"file_id": fields["mask_file_id"]}
+        elif fields.get("mask_url"):
+            document["mask"] = {"image_url": fields["mask_url"]}
+        for name in ("custom_id", "size"):
+            if fields.get(name):
+                document[name] = fields[name]
+        count = _csv_integer(fields, "n", row_number)
+        if count is not None:
+            document["n"] = count
+        parsed.append(_validate_image_edit_request(document, f"CSV row {row_number}"))
+    return _finish_csv_requests(parsed)
+
+
+def _image_edit_text_requests(contents: str) -> list[_ParsedRequest[BatchImageEditRequest]]:
+    raise _usage(
+        "Text input is not supported for image edits; use CSV, JSON, or JSONL.",
+        code="usage_error",
+    )
+
+
+def load_image_edit_requests(
+    source: Path,
+    input_format: str | None,
+    *,
+    stdin: BinaryIO | None = None,
+) -> list[BatchImageEditRequest]:
+    """Read, validate, and identify one canonical image-edit-request source."""
+    selected = _input_format(source, input_format)
+    contents = _read_source(source, stdin, selected)
+    parsers = {
+        InputFormat.CSV: _image_edit_csv_requests,
+        InputFormat.JSON: _image_edit_json_requests,
+        InputFormat.JSONL: _image_edit_jsonl_requests,
+        InputFormat.TEXT: _image_edit_text_requests,
+    }
+    return _normalize_ids(parsers[selected](contents))
+
+
+def _validate_moderation_request(
+    document: object, coordinate: str
+) -> _ParsedRequest[BatchModerationRequest]:
+    return _validate_request(
+        document,
+        coordinate,
+        BatchModerationRequest,
+        label="moderation request",
+    )
+
+
+def _moderation_json_requests(contents: str) -> list[_ParsedRequest[BatchModerationRequest]]:
+    return _requests_from_json(
+        contents,
+        _validate_moderation_request,
+        empty_item="JSON moderation request object",
+    )
+
+
+def _moderation_jsonl_requests(contents: str) -> list[_ParsedRequest[BatchModerationRequest]]:
+    return _requests_from_jsonl(contents, _validate_moderation_request)
+
+
+def _moderation_csv_requests(contents: str) -> list[_ParsedRequest[BatchModerationRequest]]:
+    parsed: list[_ParsedRequest[BatchModerationRequest]] = []
+    rows = _csv_rows(
+        contents,
+        allowed={"custom_id", "image_url", "value"},
+        required=None,
+    )
+    for row_number, fields in rows:
+        _ensure_request_slot(parsed, f"CSV row {row_number}")
+        document: dict[str, object] = {}
+        if fields.get("custom_id"):
+            document["custom_id"] = fields["custom_id"]
+        if fields.get("value"):
+            document["value"] = fields["value"]
+        if fields.get("image_url"):
+            document["image_urls"] = [fields["image_url"]]
+        parsed.append(_validate_moderation_request(document, f"CSV row {row_number}"))
+    return _finish_csv_requests(parsed)
+
+
+def _moderation_text_requests(contents: str) -> list[_ParsedRequest[BatchModerationRequest]]:
+    return _requests_from_text(contents, lambda line: BatchModerationRequest(value=line))
+
+
+def load_moderation_requests(
+    source: Path,
+    input_format: str | None,
+    *,
+    stdin: BinaryIO | None = None,
+) -> list[BatchModerationRequest]:
+    """Read, validate, and identify one canonical moderation-request source."""
+    selected = _input_format(source, input_format)
+    contents = _read_source(source, stdin, selected)
+    parsers = {
+        InputFormat.CSV: _moderation_csv_requests,
+        InputFormat.JSON: _moderation_json_requests,
+        InputFormat.JSONL: _moderation_jsonl_requests,
+        InputFormat.TEXT: _moderation_text_requests,
+    }
+    return _normalize_ids(parsers[selected](contents))
+
+
+def _validate_transcription_request(
+    document: object, coordinate: str
+) -> _ParsedRequest[BatchTranscriptionRequest]:
+    return _validate_request(
+        document,
+        coordinate,
+        BatchTranscriptionRequest,
+        label="transcription request",
+    )
+
+
+def _transcription_json_requests(contents: str) -> list[_ParsedRequest[BatchTranscriptionRequest]]:
+    return _requests_from_json(
+        contents,
+        _validate_transcription_request,
+        empty_item="JSON transcription request object",
+    )
+
+
+def _transcription_jsonl_requests(contents: str) -> list[_ParsedRequest[BatchTranscriptionRequest]]:
+    return _requests_from_jsonl(contents, _validate_transcription_request)
+
+
+def _transcription_csv_requests(contents: str) -> list[_ParsedRequest[BatchTranscriptionRequest]]:
+    parsed: list[_ParsedRequest[BatchTranscriptionRequest]] = []
+    rows = _csv_rows(
+        contents,
+        allowed={"audio_url", "custom_id", "language"},
+        required="audio_url",
+    )
+    for row_number, fields in rows:
+        _ensure_request_slot(parsed, f"CSV row {row_number}")
+        document: dict[str, object] = {"audio_url": fields["audio_url"]}
+        for name in ("custom_id", "language"):
+            if fields.get(name):
+                document[name] = fields[name]
+        parsed.append(_validate_transcription_request(document, f"CSV row {row_number}"))
+    return _finish_csv_requests(parsed)
+
+
+def _transcription_text_requests(contents: str) -> list[_ParsedRequest[BatchTranscriptionRequest]]:
+    return _requests_from_text(contents, lambda line: BatchTranscriptionRequest(audio_url=line))
+
+
+def load_transcription_requests(
+    source: Path,
+    input_format: str | None,
+    *,
+    stdin: BinaryIO | None = None,
+) -> list[BatchTranscriptionRequest]:
+    """Read, validate, and identify one canonical transcription-request source."""
+    selected = _input_format(source, input_format)
+    contents = _read_source(source, stdin, selected)
+    parsers = {
+        InputFormat.CSV: _transcription_csv_requests,
+        InputFormat.JSON: _transcription_json_requests,
+        InputFormat.JSONL: _transcription_jsonl_requests,
+        InputFormat.TEXT: _transcription_text_requests,
+    }
+    return _normalize_ids(parsers[selected](contents))
+
+
+def _validate_translation_request(
+    document: object, coordinate: str
+) -> _ParsedRequest[BatchTranslationRequest]:
+    return _validate_request(
+        document,
+        coordinate,
+        BatchTranslationRequest,
+        label="translation request",
+    )
+
+
+def _translation_json_requests(contents: str) -> list[_ParsedRequest[BatchTranslationRequest]]:
+    return _requests_from_json(
+        contents,
+        _validate_translation_request,
+        empty_item="JSON translation request object",
+    )
+
+
+def _translation_jsonl_requests(contents: str) -> list[_ParsedRequest[BatchTranslationRequest]]:
+    return _requests_from_jsonl(contents, _validate_translation_request)
+
+
+def _translation_csv_requests(contents: str) -> list[_ParsedRequest[BatchTranslationRequest]]:
+    parsed: list[_ParsedRequest[BatchTranslationRequest]] = []
+    rows = _csv_rows(
+        contents,
+        allowed={"audio_url", "custom_id"},
+        required="audio_url",
+    )
+    for row_number, fields in rows:
+        _ensure_request_slot(parsed, f"CSV row {row_number}")
+        document: dict[str, object] = {"audio_url": fields["audio_url"]}
+        if fields.get("custom_id"):
+            document["custom_id"] = fields["custom_id"]
+        parsed.append(_validate_translation_request(document, f"CSV row {row_number}"))
+    return _finish_csv_requests(parsed)
+
+
+def _translation_text_requests(contents: str) -> list[_ParsedRequest[BatchTranslationRequest]]:
+    return _requests_from_text(contents, lambda line: BatchTranslationRequest(audio_url=line))
+
+
+def load_translation_requests(
+    source: Path,
+    input_format: str | None,
+    *,
+    stdin: BinaryIO | None = None,
+) -> list[BatchTranslationRequest]:
+    """Read, validate, and identify one canonical translation-request source."""
+    selected = _input_format(source, input_format)
+    contents = _read_source(source, stdin, selected)
+    parsers = {
+        InputFormat.CSV: _translation_csv_requests,
+        InputFormat.JSON: _translation_json_requests,
+        InputFormat.JSONL: _translation_jsonl_requests,
+        InputFormat.TEXT: _translation_text_requests,
+    }
+    return _normalize_ids(parsers[selected](contents))
+
+
+def _validate_video_request(document: object, coordinate: str) -> _ParsedRequest[BatchVideoRequest]:
+    return _validate_request(
+        document,
+        coordinate,
+        BatchVideoRequest,
+        label="video request",
+    )
+
+
+def _video_json_requests(contents: str) -> list[_ParsedRequest[BatchVideoRequest]]:
+    return _requests_from_json(
+        contents,
+        _validate_video_request,
+        empty_item="JSON video request object",
+    )
+
+
+def _video_jsonl_requests(contents: str) -> list[_ParsedRequest[BatchVideoRequest]]:
+    return _requests_from_jsonl(contents, _validate_video_request)
+
+
+def _video_csv_requests(contents: str) -> list[_ParsedRequest[BatchVideoRequest]]:
+    parsed: list[_ParsedRequest[BatchVideoRequest]] = []
+    rows = _csv_rows(
+        contents,
+        allowed={"aspect_ratio", "custom_id", "duration", "prompt", "resolution"},
+        required="prompt",
+    )
+    for row_number, fields in rows:
+        _ensure_request_slot(parsed, f"CSV row {row_number}")
+        document: dict[str, object] = {"prompt": fields["prompt"]}
+        for name in ("aspect_ratio", "custom_id", "resolution"):
+            if fields.get(name):
+                document[name] = fields[name]
+        duration = _csv_integer(fields, "duration", row_number)
+        if duration is not None:
+            document["duration"] = duration
+        parsed.append(_validate_video_request(document, f"CSV row {row_number}"))
+    return _finish_csv_requests(parsed)
+
+
+def _video_text_requests(contents: str) -> list[_ParsedRequest[BatchVideoRequest]]:
+    return _requests_from_text(contents, lambda line: BatchVideoRequest(prompt=line))
+
+
+def load_video_requests(
+    source: Path,
+    input_format: str | None,
+    *,
+    stdin: BinaryIO | None = None,
+) -> list[BatchVideoRequest]:
+    """Read, validate, and identify one canonical video-request source."""
+    selected = _input_format(source, input_format)
+    contents = _read_source(source, stdin, selected)
+    parsers = {
+        InputFormat.CSV: _video_csv_requests,
+        InputFormat.JSON: _video_json_requests,
+        InputFormat.JSONL: _video_jsonl_requests,
+        InputFormat.TEXT: _video_text_requests,
     }
     return _normalize_ids(parsers[selected](contents))

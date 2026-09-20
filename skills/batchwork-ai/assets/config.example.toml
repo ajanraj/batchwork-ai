@@ -5,6 +5,11 @@ default_profile = "work"
 text = "openai/gpt-5"
 embeddings = "openai/text-embedding-3-small"
 images = "openai/gpt-image-1"
+image-edits = "openai/gpt-image-1"
+moderations = "openai/omni-moderation-latest"
+transcriptions = "groq/whisper-large-v3"
+translations = "groq/whisper-large-v3"
+videos = "xai/grok-imagine-video"
 
 [profiles.work.providers.openai]
 api_key_env = "OPENAI_API_KEY"

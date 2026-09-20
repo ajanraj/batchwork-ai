@@ -49,7 +49,7 @@ def test_skill_declares_portable_metadata() -> None:
 
     assert "name: batchwork-ai" in frontmatter
     assert "license: MIT" in frontmatter
-    assert 'version: "0.1.0"' in frontmatter
+    assert 'version: "0.2.0"' in frontmatter
     assert "Requires an installed Batchwork CLI" in frontmatter
     assert not re.search(r"(?:>=|<=|>|<)\d", frontmatter)
     assert "schema_version" not in frontmatter

@@ -1,9 +1,9 @@
 ---
 title: Batchwork for Python
-description: "One typed async Python API for provider-native AI batch jobs across OpenAI, Anthropic, Google Gemini, Groq, Mistral, Together, and xAI."
+description: "One typed async Python API for provider-native AI batch jobs across OpenAI, Azure OpenAI, Anthropic, Google Gemini, Groq, Mistral, Together, and xAI."
 ---
 
-Batchwork submits large text, embedding, and image workloads to seven provider-native batch APIs, then exposes one normalized job and result lifecycle. Use it as a typed async Python library, or from the terminal with the `batchwork` CLI, which gives scripts and coding agents the same lifecycle with stable JSON output and exit codes.
+Batchwork submits large text, embedding, image, image-edit, moderation, transcription, translation, and video workloads to eight provider-native batch APIs, then exposes one normalized job and result lifecycle. Use it as a typed async Python library, or from the terminal with the `batchwork` CLI, which gives scripts and coding agents the same lifecycle with stable JSON output and exit codes.
 
 ```python
 from batchwork import BatchRequest, Batchwork
@@ -33,6 +33,11 @@ async with Batchwork() as client:
 - [Text and messages](/docs/modalities/text)
 - [Embeddings](/docs/modalities/embeddings)
 - [Image generation](/docs/modalities/images)
+- [Image editing](/docs/modalities/image-edits)
+- [Moderation](/docs/modalities/moderations)
+- [Transcription](/docs/modalities/transcriptions)
+- [Translation](/docs/modalities/translations)
+- [Video generation](/docs/modalities/videos)
 - [Provider overview](/docs/providers)
 
 ## Production

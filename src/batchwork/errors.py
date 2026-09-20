@@ -44,7 +44,7 @@ class UnsupportedProviderError(BatchworkError):
             detail
             or (
                 f'batchwork: provider "{provider}" is not supported; supported providers: '
-                "openai, anthropic, google, groq, mistral, together, xai"
+                "openai, azure, anthropic, google, groq, mistral, together, xai"
             )
         )
 

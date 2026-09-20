@@ -328,3 +328,60 @@ def test_no_color_disables_automatic_terminal_color(monkeypatch) -> None:
     monkeypatch.setenv("NO_COLOR", "1")
 
     assert terminal_color(_root(), OutputMode.HUMAN, _Tty()) is False
+
+
+def test_human_results_render_moderation_segments_and_videos() -> None:
+    from batchwork.types import (
+        BatchModeration,
+        BatchTranscriptionSegment,
+        BatchVideo,
+    )
+
+    result = _result(
+        [
+            BatchResult(
+                custom_id="flagged",
+                status=BatchResultStatus.SUCCEEDED,
+                moderation=BatchModeration(
+                    flagged=True,
+                    categories={"violence": True, "hate": False},
+                    category_scores={"violence": 0.9},
+                ),
+            ),
+            BatchResult(
+                custom_id="clean",
+                status=BatchResultStatus.SUCCEEDED,
+                moderation=BatchModeration(flagged=False, categories={}, category_scores={}),
+            ),
+            BatchResult(
+                custom_id="transcript",
+                status=BatchResultStatus.SUCCEEDED,
+                text="hello world",
+                segments=[
+                    BatchTranscriptionSegment(text="hello world", start_second=0.0, end_second=1.0)
+                ],
+            ),
+            BatchResult(
+                custom_id="video",
+                status=BatchResultStatus.SUCCEEDED,
+                videos=[
+                    BatchVideo(
+                        url="https://videos.example/one.mp4?X-Amz-Signature=private",
+                        duration_seconds=8.0,
+                    ),
+                    BatchVideo(url="https://videos.example/two.mp4"),
+                ],
+            ),
+        ]
+    )
+
+    output = human_results(result)
+
+    assert "flagged (1 categories)" in output
+    assert "not flagged" in output
+    assert "hello world" in output
+    assert "1 segments" in output
+    assert "2 videos" in output
+    assert "expires ~1h after completion" in output
+    assert "X-Amz-Signature" not in output
+    assert "https://videos.example/two.mp4" in output
