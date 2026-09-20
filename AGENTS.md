@@ -32,6 +32,8 @@ Documentation deploys automatically to Cloudflare Pages on push; do not run `bun
 
 PyPI publishing is tag-driven through `.github/workflows/publish.yml`. Set the project version, then run `uv build`, `uvx twine check dist/*`, and `uv run python tools/verify_artifacts.py`. Push a matching `v<version>` tag (for example, `v0.1.2`); a mismatch aborts publishing. GitHub Actions publishes through trusted OIDC in the `pypi` environment. Do not upload manually or store PyPI tokens.
 
+A release is incomplete until all public surfaces match. Before tagging, finalize the dated `CHANGELOG.md` section and comparison link. After the publish workflow succeeds, create a published, non-draft GitHub Release for the existing tag using the changelog notes. Verify the tag-targeted changelog, GitHub Release URL, and PyPI version. A tag and PyPI publication alone are not completion. Before GitHub mutations, confirm the active `gh` account has write access to this repository; restore any temporarily changed account afterward.
+
 ## Commit & Pull Request Guidelines
 
 Use Conventional Commits with an imperative summary, such as `fix: preserve provider error details`. Pull requests should explain behavior and rationale, link issues, list verification commands, and note API/provider/docs impact. Include screenshots for visible docs changes. Never commit credentials or secret-bearing live-test output.
