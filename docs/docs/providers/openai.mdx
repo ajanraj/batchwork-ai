@@ -82,9 +82,20 @@ job = await client.batch_images(
 )
 ```
 
-Use `size="auto"` to let the model choose. For GPT Image 2, 2.5 and 2.6, you can also request a size such as `1536x864`. Both sides must be multiples of 16 and at most 3,840 pixels long. Keep the aspect ratio between 1:3 and 3:1 and the area between 655,360 and 8,294,400 pixels.
+Use `size="auto"` to let the model choose. For still images on GPT Image 2, 2.5 and 2.6, you can also request a size such as `1536x864`. Both sides must be multiples of 16 and at most 3,840 pixels long. Keep the aspect ratio between 1:3 and 3:1 and the area between 655,360 and 8,294,400 pixels.
 
 Sunburst and Flare also accept `quality="xhigh"` and `quality="max"` in the OpenAI options. Larger images and higher quality can cost more. Read the base64 data from `result.images[0].data` and check `result.usage` when OpenAI reports it.
+
+### GPT Image 2.6
+
+With `openai/gpt-image-2.6-flare` or `openai/gpt-image-2.6-sunburst`, set `complexity` to `low`, `medium` or `high` to control how much work the model spends planning an image. Set `quality` separately to control how it renders the result. Both settings work for generation and edits.
+
+If your project has access to [SVG and animated GIF output](https://developers.openai.com/api/docs/guides/image-generation#generate-svg-output), use the same options on either endpoint.
+
+- For a vector graphic, use `{"outputFormat":"svg"}` and request one image. If OpenAI has enabled SVG model selection for your project, include `svg.model` to choose the author and optionally `svg.reasoning.effort`. Otherwise, leave out the `svg` object.
+- For an animation, use `{"outputFormat":"gif","frameCount":8,"frameDurationMs":120}`. Choose 2–16 frames and 20–2,000 milliseconds per frame. OpenAI rounds the duration to the nearest 10 milliseconds. If you omit both settings, you get nine frames at 200 milliseconds each.
+
+For GIFs, start with `size="auto"`. A custom size applies to each frame. Both dimensions must be positive multiples of 16. If OpenAI reports that you’ve exceeded the pixel budget, reduce the dimensions, frame count or number of animations. Omit `outputCompression` for both SVG and GIF.
 
 ## Image editing
 
@@ -103,7 +114,7 @@ job = await client.batch_image_edits(
 )
 ```
 
-Use a `file_id` for an image you’ve already uploaded or an `image_url` that OpenAI can fetch. You can supply a `mask` to restrict the edit. Read the new images from `result.images`. See [Image editing](/docs/modalities/image-edits).
+Use a `file_id` for an image you’ve already uploaded or an `image_url` that OpenAI can fetch. You can supply a `mask` to restrict the edit, except when producing a GIF. To turn an existing image into an SVG, start with a PNG, JPEG or WebP file. Read the new images from `result.images`. See [Image editing](/docs/modalities/image-edits).
 
 ## Moderation
 
@@ -142,7 +153,7 @@ Batchwork checks each file and job ID before using it in a request path.
 
 On GPT-6.3 Astra, use `reasoningEffort` of `low`, `medium`, `high` or `xhigh`. Responses also accepts `max`. Astra rejects `none` and `reasoningMode="pro"`.
 
-GPT-6 Luna, [GPT-6 Sol](https://developers.openai.com/api/docs/models/gpt-6-sol) and GPT-6.1 Terra accept `reasoningEffort="none"`. With reasoning off, you can set `temperature` and `top_p`. Later Sol versions such as GPT-6.1 Sol reject `none`.
+GPT-6 Luna, [GPT-6 Sol](https://developers.openai.com/api/docs/models/gpt-6-sol) and GPT-6.1 Terra accept `reasoningEffort="none"`. With reasoning off, you can set `temperature` and `top_p`. When switching to GPT-6.1 Sol or [GPT-6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol), remove those sampling settings and choose a reasoning effort other than `none`.
 
 For example, this command submits the prompts in `questions.txt` as a single batch.
 
@@ -164,11 +175,11 @@ Shared Chat/Responses keys are `forceReasoning`, `logprobs`, `promptCacheKey`, `
 
 For embeddings, choose either `--dimensions` or the `dimensions` provider option. Passing both fails before upload.
 
-GPT Image accepts `background`, `moderation`, `outputCompression`, `outputFormat`, `quality` and `user`. Use `jpeg` or `webp` for compression. The legacy DALL-E 3 serializer also recognizes `style`. [Check model availability](https://developers.openai.com/api/docs/deprecations) before reusing an older example.
+GPT Image accepts `background`, `moderation`, `outputCompression`, `outputFormat`, `quality` and `user`. Use `jpeg` or `webp` for compression. [GPT Image 2.6](#gpt-image-26) also accepts `complexity`, `frameCount`, `frameDurationMs` and `svg`. The legacy DALL-E 3 serializer recognizes `style`. [Check model availability](https://developers.openai.com/api/docs/deprecations) before reusing an older example.
 
 Set each value once. For example, use `--max-output-tokens` or `maxCompletionTokens`. On Responses, choose between `system` and `instructions`, and between `tool_choice` and `allowedTools`. Batchwork rejects unknown keys, conflicting sampling settings, and unsupported image options such as `seed` and `aspect_ratio` before upload.
 
-You can request up to ten images per item. The legacy DALL-E 3 serializer limits each item to one.
+You can request up to ten images per item. For SVG output or DALL-E 3, request one.
 
 ## Media and output
 

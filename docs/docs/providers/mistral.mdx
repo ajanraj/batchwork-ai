@@ -26,10 +26,12 @@ from batchwork import BatchRequest, Batchwork
 
 async with Batchwork() as client:
     job = await client.batch(
-        model="mistral/mistral-large-latest",
+        model="mistral/mistral-5-flash",
         requests=[BatchRequest(custom_id="summary", prompt="Summarize in five words. Sales rose 7% in May, then fell 4% in June.")],
     )
 ```
+
+For a smaller model, try `mistral/mistral-5-nano`. [Mistral 5 Flash and Nano](https://docs.mistral.ai/resources/release-notes/2026-12-17-mistral-5-nano-and-flash-public-preview) are in public preview. Both support batch requests.
 
 ## Embeddings
 

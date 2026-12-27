@@ -45,6 +45,10 @@ async with Batchwork() as client:
 
 OpenAI’s `/v1/images/edits` endpoint takes `BatchImageFileRef` or `BatchImageUrlRef` entries. An optional `mask` uses the same format. Use `n` for the number of variations and `size` for the output dimensions.
 
+For example, to animate a product photo with GPT Image 2.6, omit the mask and pass `provider_options={"openai": {"outputFormat": "gif", "frameCount": 8}}`. To turn a raster image into a vector graphic, use `outputFormat="svg"` and `n=1`. Both formats require [OpenAI project access](/docs/providers/openai#gpt-image-26).
+
+If your edit already uses OpenAI’s field names, you can keep them. Use either `output_format` or `outputFormat` in a given options object. An individual request overrides the batch default, even when the two use different spellings.
+
 ## xAI
 
 ```python

@@ -26,12 +26,12 @@ from batchwork import BatchRequest, Batchwork
 
 async with Batchwork() as client:
     job = await client.batch(
-        model="together/meta-llama/Llama-3.3-70B-Instruct-Turbo",
+        model="together/deepseek-ai/DeepSeek-V4.1-Flash-1214",
         requests=[BatchRequest(custom_id="summary", prompt="Summarize in five words. The warehouse reopened after two days of repairs.")],
     )
 ```
 
-The alias `togetherai/model` also works.
+Copy the full model ID from [Together’s catalog](https://docs.together.ai/docs/serverless/models) after `together/`. For example, use `together/moonshotai/Kimi-K3.1-Pro` or `together/zai-org/GLM-5.3`. Check batch availability for your chosen model before submitting a large job. The prefix `togetherai/` also works.
 
 ## Lifecycle
 

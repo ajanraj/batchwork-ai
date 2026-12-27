@@ -19,7 +19,9 @@ to URL. Downloads are bounded HTTPS requests with redirect and address validatio
 credentials, configured headers, cookies, authorization, source URLs, and referrers are not
 forwarded to image hosts or written to the manifest.
 
-PNG, JPEG, GIF, and WebP receive detected extensions; other valid image media uses `.bin`.
+PNG, JPEG, GIF and WebP receive detected extensions. Other valid image media use `.bin`.
+For SVG output, expect a `.bin` file with `image/svg+xml` in the manifest. Keep the original
+bytes and inspect them before opening the file as an SVG.
 Each complete image is written atomically with a deterministic custom-ID/hash/index filename.
 `manifest.json` is atomically updated after each image and records canonical identity,
 relative path, `custom_id`, image index, source kind, media type, byte count, and SHA-256.

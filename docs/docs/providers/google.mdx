@@ -21,16 +21,25 @@ You can submit up to 20 MiB of requests directly to Gemini. Batchwork returns an
 ## Text example
 
 ```python
-from batchwork import BatchRequest, Batchwork
+from batchwork import BatchRequest, Batchwork, ProviderDefinedTool
 
+search = ProviderDefinedTool(id="google.google_search", name="search")
 async with Batchwork() as client:
     job = await client.batch(
-        model="google/gemini-3.5-flash-lite",
-        requests=[BatchRequest(custom_id="summary", prompt="Summarize in five words. The train was delayed by heavy snow.")],
+        model="google/gemini-helium",
+        requests=[
+            BatchRequest(
+                custom_id="museum",
+                prompt="When does the British Museum close this Friday?",
+                tools=[search],
+            )
+        ],
     )
 ```
 
-You can use `gemini/model` as an alias for `google/model`.
+You can also use `google/gemini-4-hydrogen`, `google/gemini-4-carbon` or `google/gemini-4-neon`. The prefix `gemini/` works as an alias for `google/`.
+
+On Gemini 3, Gemini 4 and Helium, you can combine a built-in tool such as Google Search with your own functions. For example, ask Gemini to find the museum’s closing time and call your booking system to check available slots. Batchwork keeps both tools in the request and preserves thought signatures and media when you send the tool results back.
 
 ## Embeddings
 
@@ -88,7 +97,9 @@ Omit `--endpoint`. Batchwork chooses the Google method for your task. It rejects
 
 ### Text
 
-Use `audioTimestamp`, `cachedContent`, `imageConfig`, `labels`, `mediaResolution`, `responseModalities`, `retrievalConfig`, `safetySettings`, `serviceTier` and `thinkingConfig`. Batchwork puts generation settings in `generationConfig`. For Gemma models it prepends system text to the first user message. For Gemini 3 it also handles mixed tools and thought signatures.
+Use `thinkingConfig` to adjust how much reasoning the model does. For example, pass `--provider-options '{"thinkingConfig":{"thinkingLevel":"high"}}'`. Gemini 4 and Helium use implicit caching. Remove `cachedContent` when switching to either family. Batchwork omits `temperature`, `top_k` and `top_p` because these models ignore them.
+
+Other options include `audioTimestamp`, `imageConfig`, `labels`, `mediaResolution`, `responseModalities`, `retrievalConfig`, `safetySettings` and `serviceTier`. Models with explicit caching also accept `cachedContent`. For Gemma models, Batchwork prepends system text to the first user message.
 
 ### Embeddings
 
@@ -113,6 +124,8 @@ Check `result.text` for the first candidate’s answer, `result.embedding` for v
 ## Official references
 
 - [Gemini Batch API](https://ai.google.dev/gemini-api/docs/batch-api)
+- [Function calling and built-in tools](https://aistudio.google.com/docs/function-calling?generate-content=true)
+- [Gemini Helium migration guide](https://aistudio.google.com/docs/whats-new-gemini-helium?generate-content=true)
 - [Gemini embeddings](https://ai.google.dev/gemini-api/docs/embeddings)
 - [Gemini image generation](https://ai.google.dev/gemini-api/docs/image-generation)
 - [Gemini Files API](https://ai.google.dev/gemini-api/docs/files)

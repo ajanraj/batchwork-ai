@@ -14,7 +14,7 @@ uv sync --upgrade-package batchwork-ai
 cp -n .env.example .env
 ```
 
-Set `OPENAI_API_KEY` in `.env`. Both demos submit real, billable requests to `gpt-5.4-nano`. The job may finish in minutes, but OpenAI allows up to 24 hours. Stopping the demo leaves the remote job running.
+Set `OPENAI_API_KEY` in `.env`. Both demos submit real, billable requests to `gpt-6-luna`. The job may finish in minutes, but OpenAI allows up to 24 hours. Stopping the demo leaves the remote job running.
 
 ## Run the CLI demo
 
@@ -22,7 +22,7 @@ Submit the prompts once. Use the name `demo` to check the job later and fetch th
 
 ```bash
 uv run --env-file .env batchwork submit text prompts.txt \
-  --model openai/gpt-5.4-nano --name demo
+  --model openai/gpt-6-luna --name demo
 uv run --env-file .env batchwork status demo
 uv run --env-file .env batchwork results demo
 ```
@@ -30,7 +30,7 @@ uv run --env-file .env batchwork results demo
 You can also submit, wait and print the results with one command. Running it after the example above creates a second batch.
 
 ```bash
-uv run --env-file .env batchwork run text prompts.txt --model openai/gpt-5.4-nano
+uv run --env-file .env batchwork run text prompts.txt --model openai/gpt-6-luna
 ```
 
 The CLI shows a summary in a terminal. Redirect output to get JSON or JSONL. Use `uv run batchwork list` to find saved jobs and `uv run batchwork --help` to explore the commands.
@@ -42,7 +42,7 @@ To use Batchwork outside this project, install the tool and set `OPENAI_API_KEY`
 ```bash
 uv tool install batchwork-ai
 
-batchwork run text prompts.txt --model openai/gpt-5.4-nano
+batchwork run text prompts.txt --model openai/gpt-6-luna
 ```
 
 If you interrupt `run`, use `batchwork list` to find the job and `batchwork results JOB` to fetch its output.

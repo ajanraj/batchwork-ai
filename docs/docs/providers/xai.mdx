@@ -26,7 +26,7 @@ from batchwork import BatchRequest, Batchwork
 
 async with Batchwork() as client:
     job = await client.batch(
-        model="xai/grok-4.3",
+        model="xai/grok-4.7",
         requests=[BatchRequest(custom_id="summary", prompt="Summarize in five words. Deliveries fell after a week of snow.")],
     )
 ```
@@ -107,6 +107,8 @@ Read the signed URLs from `result.videos` and download them promptly. They can e
 Batchwork reports the job as in progress while requests are pending. If xAI canceled every request, the job is canceled. Otherwise, once no requests remain, the job is complete. Check each result for errors.
 
 ## Text and image options
+
+[Grok 4.7](https://docs.grok.com/developers/models/grok-4.7) defaults to high reasoning effort. Set `reasoningEffort` to `low`, `medium`, `high` or `xhigh` to choose a different budget.
 
 Both text endpoints accept `logprobs`, `topLogprobs` and `reasoningEffort`. On models that support token probabilities, set `topLogprobs` to an integer from 0 to 8. You can also pass that count as `logprobs` or use a boolean. [Grok 4.20 and newer models](https://docs.grok.com/developers/models) ignore both probability settings.
 

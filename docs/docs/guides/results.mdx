@@ -75,7 +75,7 @@ async for result in job.results():
 | `status` | Normalized item status. |
 | `text` | Text extracted from a supported provider response, including transcripts. |
 | `embedding` | One embedding vector. |
-| `images` | Generated or edited `BatchImage` objects containing `data`, `url`, or both. |
+| `images` | Generated or edited `BatchImage` objects containing `data`, `url` or both. For inline data, check `media_type` before saving the file. |
 | `moderation` | A `BatchModeration` verdict with `flagged`, `categories`, and `category_scores`. |
 | `segments` | `BatchTranscriptionSegment` spans when `timestamp_granularities` was requested. |
 | `videos` | `BatchVideo` objects with signed `url` values expiring about one hour after completion. |
