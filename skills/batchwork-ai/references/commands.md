@@ -69,6 +69,10 @@ For machine continuity retain the record ID. If unregistered, retain the direct 
 reference plus `routing_fingerprint` from machine output. Never infer provider, route, account,
 credential variable, or endpoint.
 
+To ignore the default profile for a direct reference, put `--no-profile` after `status`,
+`wait`, `results` or `cancel`. Don’t combine it with the global `--profile` option or a
+local selector.
+
 Direct operations bypass registry lookup and mutation. `--save` adopts a direct job only after
 a successful provider operation; it and optional `--name` require explicit authorization.
 For direct adoption pass the matching `--modality` (for example `--modality images` or
