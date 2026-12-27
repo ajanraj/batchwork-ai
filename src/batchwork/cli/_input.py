@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -143,7 +144,10 @@ def _input_format(source: Path, explicit: str | None) -> InputFormat:
 def _read_source(source: Path, stdin: BinaryIO | None, input_format: InputFormat) -> str:
     if source == Path("-"):
         if stdin is None:
-            raise _usage("stdin is unavailable.", code="input_read_failed")
+            try:
+                stdin = sys.stdin.buffer
+            except AttributeError as error:
+                raise _usage("stdin is unavailable.", code="input_read_failed") from error
         stream = stdin
         label = "stdin"
         close = False

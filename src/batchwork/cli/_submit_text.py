@@ -744,11 +744,7 @@ async def submit_text(
     )
     spec = prepared.spec
     route = prepared.route
-    requests = load_text_requests(
-        options.source,
-        options.input_format,
-        stdin=click.get_binary_stream("stdin") if options.source == Path("-") else None,
-    )
+    requests = load_text_requests(options.source, options.input_format)
     defaults = _defaults(
         provider_options=_provider_options(
             spec.provider, options.provider_options, options.provider_options_file
@@ -844,11 +840,7 @@ async def submit_embeddings(
     )
     spec = prepared.spec
     route = prepared.route
-    requests = load_embedding_requests(
-        options.source,
-        options.input_format,
-        stdin=click.get_binary_stream("stdin") if options.source == Path("-") else None,
-    )
+    requests = load_embedding_requests(options.source, options.input_format)
     try:
         defaults = BatchEmbeddingDefaults(
             dimensions=options.dimensions,
@@ -932,11 +924,7 @@ async def submit_images(
     )
     spec = prepared.spec
     route = prepared.route
-    requests = load_image_requests(
-        options.source,
-        options.input_format,
-        stdin=click.get_binary_stream("stdin") if options.source == Path("-") else None,
-    )
+    requests = load_image_requests(options.source, options.input_format)
     try:
         defaults = BatchImageDefaults(
             n=options.n if options.n is not None else 1,
@@ -1041,11 +1029,7 @@ async def submit_image_edits(
     )
     spec = prepared.spec
     route = prepared.route
-    requests = load_image_edit_requests(
-        options.source,
-        options.input_format,
-        stdin=click.get_binary_stream("stdin") if options.source == Path("-") else None,
-    )
+    requests = load_image_edit_requests(options.source, options.input_format)
     try:
         defaults = BatchImageEditDefaults(
             n=options.n if options.n is not None else 1,
@@ -1144,11 +1128,7 @@ async def submit_moderations(
     )
     spec = prepared.spec
     route = prepared.route
-    requests = load_moderation_requests(
-        options.source,
-        options.input_format,
-        stdin=click.get_binary_stream("stdin") if options.source == Path("-") else None,
-    )
+    requests = load_moderation_requests(options.source, options.input_format)
     provider_options = _provider_options(
         spec.provider, options.provider_options, options.provider_options_file
     )
@@ -1237,11 +1217,7 @@ async def submit_transcriptions(
     )
     spec = prepared.spec
     route = prepared.route
-    requests = load_transcription_requests(
-        options.source,
-        options.input_format,
-        stdin=click.get_binary_stream("stdin") if options.source == Path("-") else None,
-    )
+    requests = load_transcription_requests(options.source, options.input_format)
     try:
         defaults = BatchTranscriptionDefaults(
             language=options.language,
@@ -1333,11 +1309,7 @@ async def submit_translations(
     )
     spec = prepared.spec
     route = prepared.route
-    requests = load_translation_requests(
-        options.source,
-        options.input_format,
-        stdin=click.get_binary_stream("stdin") if options.source == Path("-") else None,
-    )
+    requests = load_translation_requests(options.source, options.input_format)
     try:
         defaults = BatchTranslationDefaults(
             provider_options=_provider_options(
@@ -1428,11 +1400,7 @@ async def submit_videos(
     )
     spec = prepared.spec
     route = prepared.route
-    requests = load_video_requests(
-        options.source,
-        options.input_format,
-        stdin=click.get_binary_stream("stdin") if options.source == Path("-") else None,
-    )
+    requests = load_video_requests(options.source, options.input_format)
     try:
         defaults = BatchVideoDefaults(
             aspect_ratio=options.aspect_ratio,

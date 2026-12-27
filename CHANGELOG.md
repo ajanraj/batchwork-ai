@@ -4,6 +4,26 @@ All notable changes to `batchwork-ai` are documented here. The format follows [K
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-27
+
+The CLI now shows token usage in the terminal and saves counts for offline review. The JSON and JSONL envelope schema stays at version 1.
+
+### Added
+
+- `status` and `wait` show provider-reported batch usage. `results` sums usage across successful requests and marks partial coverage. `run` shows one summary, preferring the provider's batch counts. [#36](https://github.com/ajanraj/batchwork-ai/issues/36)
+- `batchwork --human list` shows saved input, output, and total tokens without contacting providers. A complete result download can supply missing counts in any output mode.
+- Python 3.15 support and CI coverage alongside Python 3.11 and 3.14.
+
+### Changed
+
+- The local registry backs up versions 1 through 3 before migrating to version 4. Existing jobs keep their IDs and aliases. Refresh a job or collect its results to populate its counts.
+- Refreshed locked Python dependencies and GitHub Actions. The CLI reads standard input through the same binary reader for all eight workloads.
+
+### Fixed
+
+- Invalid token counts no longer invalidate successful results. When a provider omits the total, Batchwork calculates it only if both input and output counts are available.
+- The homepage now lists all eight providers and workloads. The CLI reference uses Azure OpenAI for text and xAI for video.
+
 ## [0.3.0] - 2026-09-20
 
 This release adds five new batch modalities — image editing, moderation, audio transcription, audio translation, and video generation — plus Azure OpenAI Batch support for text deployments.
@@ -97,6 +117,8 @@ First release published to PyPI as `batchwork-ai`.
 
 Initial tagged version; superseded by 0.1.1 for the PyPI name change.
 
+[Unreleased]: https://github.com/ajanraj/batchwork-ai/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/ajanraj/batchwork-ai/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/ajanraj/batchwork-ai/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/ajanraj/batchwork-ai/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/ajanraj/batchwork-ai/compare/v0.2.1...v0.2.2

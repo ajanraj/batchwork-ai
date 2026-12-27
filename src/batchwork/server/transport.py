@@ -19,7 +19,7 @@ from batchwork._network import (
 )
 from batchwork.errors import BatchworkError
 
-WebhookUrlValidator = Callable[[SplitResult], None | Awaitable[None]]
+WebhookUrlValidator = Callable[[SplitResult], Awaitable[None] | None]
 
 _HEADER_TOKEN = frozenset(
     "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
