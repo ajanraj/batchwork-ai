@@ -7,7 +7,9 @@ import mimetypes
 from collections.abc import Mapping, Sequence
 
 from ._serialization import _messages, _provider_options, _source, _wire
+from ._text_validation import _supports_google_tool_context
 from ._typing import is_string_mapping
+from .errors import BatchworkError
 from .types import BatchProvider
 
 SKIP_THOUGHT_SIGNATURE_VALIDATOR = "skip_thought_signature_validator"
@@ -31,17 +33,12 @@ def _tool_file(part: Mapping[str, object]) -> tuple[str, bool, str] | None:
     kind = part.get("type")
     media_type = part.get("media_type", part.get("mediaType"))
     raw_data = part.get("data")
-    if kind == "file-data":
+    if kind in {"file-data", "image-data"}:
         raw_data = {"type": "data", "data": raw_data}
-    elif kind == "file-url":
+    elif kind in {"file-url", "image-url"}:
         raw_data = {"type": "url", "url": part.get("url")}
         url = part.get("url")
         media_type = media_type or (mimetypes.guess_type(url)[0] if isinstance(url, str) else None)
-    elif kind == "image-data":
-        raw_data = {"type": "data", "data": raw_data}
-    elif kind == "image-url":
-        raw_data = {"type": "url", "url": part.get("url")}
-        media_type = "image"
     elif kind != "file":
         return None
     if not isinstance(media_type, str):
@@ -95,8 +92,15 @@ def _tool_content(
             text.append(str(item.get("text", "")))
             continue
         file = _tool_file(item) if is_string_mapping(item) else None
-        if file is not None and file[1]:
-            response_parts.append({"inlineData": {"mimeType": file[2], "data": file[0]}})
+        if file is not None:
+            source, inline, media_type = file
+            if inline:
+                response_parts.append({"inlineData": {"mimeType": media_type, "data": source}})
+            else:
+                file_data = {"fileUri": source}
+                if media_type != "application/octet-stream":
+                    file_data["mimeType"] = media_type
+                response_parts.append({"fileData": file_data})
         elif item is not None:
             text.append(json.dumps(item, separators=(",", ":")))
     function_response: dict[str, object] = {
@@ -116,14 +120,23 @@ def _part(
     part: object,
     *,
     assistant: bool,
-    gemini_3: bool,
-    supports_response_parts: bool,
+    tool_context: bool,
 ) -> object | list[object]:
     if isinstance(part, str):
         return {"text": part}
     if not is_string_mapping(part):
         return part
     kind = part.get("type")
+    if assistant and kind == "custom":
+        custom_kind = part.get("kind")
+        if isinstance(custom_kind, str) and custom_kind.startswith("google."):
+            # A signed Gemini part must be replayed exactly, without the Batchwork wrapper.
+            native_part = _provider_options(part, BatchProvider.GOOGLE)
+            if not native_part:
+                raise BatchworkError(
+                    "batchwork: pass the original Gemini part in provider_options['google']."
+                )
+            return native_part
     if kind == "text":
         converted = {"text": part.get("text", "")}
         return _with_signature(converted, part) if assistant else converted
@@ -151,7 +164,7 @@ def _part(
                 "args": part.get("input", {}),
             }
         }
-        fallback = SKIP_THOUGHT_SIGNATURE_VALIDATOR if gemini_3 else None
+        fallback = SKIP_THOUGHT_SIGNATURE_VALIDATOR if tool_context else None
         return _with_signature(converted, part, fallback=fallback)
     if kind == "tool-result":
         name = part.get("tool_name", part.get("toolName"))
@@ -161,7 +174,7 @@ def _part(
                 name,
                 part.get("tool_call_id", part.get("toolCallId")),
                 output.get("value"),
-                supports_parts=supports_response_parts,
+                supports_parts=tool_context,
             )
         if is_string_mapping(output):
             content = (
@@ -190,10 +203,8 @@ def google_messages(
     system = item.get("system")
     if isinstance(system, str):
         system_parts.append({"text": system})
-    normalized_model_id = model_id.lower()
-    gemini_3 = "gemini-3" in normalized_model_id
-    is_gemma = normalized_model_id.startswith("gemma-")
-    supports_response_parts = gemini_3
+    tool_context = _supports_google_tool_context(model_id)
+    is_gemma = model_id.lower().startswith("gemma-")
     for message in _messages(item):
         role = message.get("role")
         if role == "system":
@@ -212,8 +223,7 @@ def google_messages(
             converted = _part(
                 part,
                 assistant=role == "assistant",
-                gemini_3=gemini_3,
-                supports_response_parts=supports_response_parts,
+                tool_context=tool_context,
             )
             parts.extend(converted if isinstance(converted, list) else [converted])
         contents.append(

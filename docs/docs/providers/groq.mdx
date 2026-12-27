@@ -26,13 +26,15 @@ from batchwork import BatchRequest, Batchwork
 
 async with Batchwork() as client:
     job = await client.batch(
-        model="groq/llama-3.3-70b-versatile",
+        model="groq/openai/gpt-oss-120b",
         requests=[
             BatchRequest(custom_id="a", prompt="Label this as a bug or feature request. Export hangs at 90%."),
             BatchRequest(custom_id="b", prompt="Label this as a bug or feature request. Please add CSV export."),
         ],
     )
 ```
+
+Keep both prefixes. `groq/` selects the provider, and `openai/gpt-oss-120b` is the model ID Groq expects.
 
 ## How Groq processes a batch
 

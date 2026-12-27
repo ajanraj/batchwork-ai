@@ -185,7 +185,8 @@ def test_submit_image_edits_emits_registered_job_and_edit_endpoint(
         base_url,
         "image-edits",
         '{"prompt":"make it blue","images":[{"image_url":"https://example.com/a.png"}]}\n',
-        model="openai/gpt-image-1",
+        model="openai/gpt-image-2.6-flare",
+        extra=["--provider-options", '{"outputFormat":"gif","frameCount":8,"frameDurationMs":120}'],
     )
 
     assert result.exit_code == 0, result.stderr
@@ -194,6 +195,29 @@ def test_submit_image_edits_emits_registered_job_and_edit_endpoint(
     lines = _upload_lines(provider_requests)
     assert lines[0]["url"] == "/v1/images/edits"
     assert lines[0]["body"]["images"] == [{"image_url": "https://example.com/a.png"}]
+    assert lines[0]["body"]["output_format"] == "gif"
+    assert lines[0]["body"]["frame_count"] == 8
+    assert lines[0]["body"]["frame_duration_ms"] == 120
+
+
+def test_native_image_edit_count_needs_large_batch_authorization(
+    tmp_path: Path,
+    fake_batch: tuple[str, list[tuple[str, str, dict[str, str], bytes]]],
+) -> None:
+    base_url, requests = fake_batch
+    result = _submit(
+        tmp_path,
+        base_url,
+        "image-edits",
+        '{"prompt":"Crop.","images":[{"file_id":"photo"}]}\n' * 11,
+        model="openai/gpt-image-2.6-flare",
+        extra=["--provider-options", '{"n":10}'],
+    )
+    assert result.exit_code == 2
+    error = json.loads(result.stderr)["error"]
+    assert error["code"] == "large_batch_not_allowed"
+    assert "110 requested generated images" in error["message"]
+    assert not requests
 
 
 @pytest.mark.parametrize(
@@ -220,14 +244,18 @@ def test_xai_text_defaults_to_responses_and_allows_chat(
         base_url,
         "text",
         '{"prompt":"hello"}\n',
-        model="xai/grok-4.3",
-        extra=[*extra, "--provider-options", '{"topLogprobs":2}'],
+        model="xai/grok-4.7",
+        extra=[*extra, "--provider-options", '{"topLogprobs":2,"reasoningEffort":"high"}'],
     )
     assert result.exit_code == 0, result.stderr
     (line,) = _upload_lines(requests)
     assert line["url"] == endpoint
     assert line["body"][content_key][0]["role"] == "user"
     assert line["body"]["top_logprobs"] == 2
+    if endpoint == "/v1/responses":
+        assert line["body"]["reasoning"]["effort"] == "high"
+    else:
+        assert line["body"]["reasoning_effort"] == "high"
 
 
 def test_xai_edit_upload_uses_the_stored_image(

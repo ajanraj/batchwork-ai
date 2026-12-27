@@ -43,6 +43,7 @@ from batchwork.job import BatchJob
 from batchwork.media import DefaultMediaResolver
 from batchwork.providers._capabilities import supports_batch_metadata
 from batchwork.providers._environment import API_KEY_NAMES, BASE_URL_ENV, api_key_variable
+from batchwork.providers._image import image_count
 from batchwork.providers.azure import has_caller_auth, resource_endpoint
 from batchwork.types import (
     BatchDefaults,
@@ -966,6 +967,7 @@ async def submit_images(
             limits,
             strict=True,
         )
+        requested_images = sum(image_count(entry.body) for entry in built)
     except _ProviderOptionError as error:
         raise CliUsageError(str(error), code="provider_option_invalid") from error
     except _OptionConflictError as error:
@@ -976,9 +978,6 @@ async def submit_images(
         raise CliUsageError(str(error), code="hard_limit_exceeded") from error
     except (BatchworkError, ValueError) as error:
         raise _usage(str(error)) from error
-    requested_images = sum(
-        request.n if request.n is not None else defaults.n for request in requests
-    )
     require_large_batch_authorization(
         WorkloadVolume(requests=len(built), generated_images=requested_images),
         authorized=options.allow_large_batch,
@@ -1069,6 +1068,7 @@ async def submit_image_edits(
             limits,
             strict=True,
         )
+        requested_images = sum(image_count(entry.body) for entry in built)
     except _ProviderOptionError as error:
         raise CliUsageError(str(error), code="provider_option_invalid") from error
     except _OptionConflictError as error:
@@ -1079,9 +1079,6 @@ async def submit_image_edits(
         raise CliUsageError(str(error), code="hard_limit_exceeded") from error
     except (BatchworkError, ValueError) as error:
         raise _usage(str(error)) from error
-    requested_images = sum(
-        request.n if request.n is not None else defaults.n for request in requests
-    )
     require_large_batch_authorization(
         WorkloadVolume(requests=len(built), generated_images=requested_images),
         authorized=options.allow_large_batch,

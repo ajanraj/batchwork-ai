@@ -48,6 +48,11 @@ expose language and repeated `--timestamp-granularity segment|word`; translation
 `--timestamp-granularity` only. Videos expose aspect ratio, duration, and resolution.
 Providers reject known unsupported canonical settings before network access.
 
+GPT Image 2.6 accepts `complexity` (`low`, `medium` or `high`) for generation and edits.
+If the project has access, use `{"outputFormat":"svg"}` with `--n 1`, or
+`{"outputFormat":"gif","frameCount":8,"frameDurationMs":120}` without a mask.
+Omit `outputCompression` for either format.
+
 `--batch-metadata KEY=VALUE` is provider-retained submission metadata. Never put credentials,
 secret headers, prompts, or sensitive content in it.
 

@@ -11,6 +11,7 @@ import pytest
 from batchwork.cli._commands import _partial_error_envelope
 from batchwork.cli._failures import CliFailure
 from batchwork.cli._materialize import ImageMaterializer, prepare_output_directory
+from batchwork.providers.shared import normalize_openai_result
 from batchwork.types import BatchImage, BatchResult, BatchResultStatus
 
 _PNG = base64.b64decode(
@@ -201,28 +202,47 @@ async def test_materializer_rejects_arbitrary_bytes_declared_as_unknown_image(
     assert not list(output.glob("*.bin"))
 
 
+@pytest.mark.parametrize(
+    ("output_format", "payload", "media_type", "suffix"),
+    [
+        ("svg", b"<svg xmlns='http://www.w3.org/2000/svg'/>", "image/svg+xml", ".bin"),
+        (
+            "gif",
+            # Two 1x1 frames with different color indexes.
+            bytes.fromhex(
+                "47494638396101000100800000000000ffffff"
+                "21f904000a0000002c0000000001000100000202440100"
+                "21f904000a0000002c00000000010001000002024c01003b"
+            ),
+            "image/gif",
+            ".gif",
+        ),
+    ],
+)
 @pytest.mark.asyncio
-async def test_materializer_preserves_unknown_image_media_with_bin_extension(
-    tmp_path: Path,
+async def test_materializer_preserves_openai_image_bytes_and_media_type(
+    tmp_path: Path, output_format: str, payload: bytes, media_type: str, suffix: str
 ) -> None:
     output = prepare_output_directory(tmp_path / "images", operation="results")
     materializer = ImageMaterializer(output, operation="results")
-    payload = b"<svg xmlns='http://www.w3.org/2000/svg'/>"
-    result = BatchResult(
-        custom_id="vector",
-        status=BatchResultStatus.SUCCEEDED,
-        images=[
-            BatchImage(
-                data=base64.b64encode(payload).decode(),
-                media_type="image/svg+xml",
-            )
-        ],
+    result = normalize_openai_result(
+        {
+            "custom_id": "compass",
+            "response": {
+                "status_code": 200,
+                "body": {
+                    "output_format": output_format,
+                    "data": [{"b64_json": base64.b64encode(payload).decode()}],
+                },
+            },
+        }
     )
 
     projection = await materializer.materialize_result("bw_" + "a" * 32, None, result)
 
     assert projection is not None
-    assert projection.images[0].path.endswith(".bin")
+    assert projection.images[0].path.endswith(suffix)
+    assert projection.images[0].media_type == media_type
     assert (output / projection.images[0].path).read_bytes() == payload
 
 

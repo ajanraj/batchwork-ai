@@ -1,10 +1,8 @@
 """Minimal batchwork-ai package demo for OpenAI Build Week judges.
 
-Submits a tiny 4-request batch to OpenAI's Batch API, polls until it
-completes, and prints the normalized results. Token cost is a fraction
-of a cent. Provider processing usually finishes in a few minutes but is
-allowed up to 24 hours; interrupting this script never cancels the
-remote job.
+Sends four billable requests to OpenAI and prints the results. The script
+waits up to 30 minutes. OpenAI can take up to 24 hours to finish the batch.
+Stopping the script leaves the remote job running.
 """
 
 from __future__ import annotations
@@ -40,7 +38,7 @@ async def main() -> None:
 
     async with Batchwork() as client:
         job = await client.batch(
-            model="openai/gpt-5.4-nano",
+            model="openai/gpt-6-luna",
             requests=requests,
             defaults=defaults,
         )

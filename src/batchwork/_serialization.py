@@ -10,6 +10,7 @@ from typing import Protocol, runtime_checkable
 
 from ._compatible_media import compatible_file_content
 from ._google_schema import google_openapi_schema
+from ._text_validation import _supports_google_tool_context
 from ._typing import is_string_mapping
 from .errors import BatchworkError
 from .types import BatchProvider, ModelKind
@@ -1112,14 +1113,13 @@ def _defined_tool(
         wire.update(_mapped_options(args, mappings))
         return wire
     if provider == BatchProvider.GOOGLE:
-        latest = model_id in {
-            "gemini-flash-latest",
-            "gemini-flash-lite-latest",
-            "gemini-pro-latest",
-        }
-        modern = any(value in model_id for value in ("gemini-2", "gemini-3", "nano-banana"))
-        modern = modern or latest
-        if not modern:
+        tool_context = _supports_google_tool_context(model_id)
+        if not (
+            tool_context
+            or model_id == "gemini-flash-lite-latest"
+            or "gemini-2" in model_id
+            or "nano-banana" in model_id
+        ):
             return None
         if identifier == "google.google_search":
             return {"googleSearch": dict(args)}
@@ -1129,9 +1129,7 @@ def _defined_tool(
             return {"urlContext": {}}
         if identifier == "google.code_execution":
             return {"codeExecution": {}}
-        if identifier == "google.file_search" and any(
-            value in model_id for value in ("gemini-2.5", "gemini-3")
-        ):
+        if identifier == "google.file_search" and (tool_context or "gemini-2.5" in model_id):
             return {"fileSearch": dict(args)}
         if identifier == "google.vertex_rag_store":
             return {

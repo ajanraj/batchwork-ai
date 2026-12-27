@@ -1,8 +1,76 @@
+import pytest
+
+from batchwork import (
+    AssistantMessage,
+    BatchProvider,
+    BatchRequest,
+    CustomPart,
+    FunctionTool,
+    JsonToolOutput,
+    ProviderDefinedTool,
+    ToolMessage,
+    ToolResultPart,
+    UserMessage,
+)
 from batchwork._google_schema import google_openapi_schema
 from batchwork._google_serialization import (
     SKIP_THOUGHT_SIGNATURE_VALIDATOR,
     google_messages,
 )
+from batchwork.body import build_text_bodies
+
+
+def test_helium_replays_every_part_before_returning_the_local_function_result() -> None:
+    parts = [
+        {
+            "toolCall": {
+                "toolType": "GOOGLE_SEARCH_WEB",
+                "id": "a",
+                "args": {"queries": ["hours"]},
+            },
+            "thoughtSignature": "search",
+        },
+        {
+            "toolResponse": {
+                "toolType": "GOOGLE_SEARCH_WEB",
+                "id": "a",
+                "response": {"hours": "9-5"},
+            },
+            "thoughtSignature": "result",
+        },
+        {"text": "Checking the calendar."},
+        {
+            "functionCall": {"name": "slots", "args": {}, "id": "b"},
+            "thoughtSignature": "calendar",
+        },
+    ]
+    request = BatchRequest(
+        messages=[
+            UserMessage(content="Find an open slot."),
+            AssistantMessage(
+                content=[
+                    CustomPart(kind="google.part", provider_options={"google": part})
+                    for part in parts
+                ]
+            ),
+            ToolMessage(
+                content=[
+                    ToolResultPart(
+                        tool_call_id="b", tool_name="slots", output=JsonToolOutput(value=["12:00"])
+                    )
+                ]
+            ),
+        ],
+        tools=[
+            ProviderDefinedTool(id="google.google_search", name="search"),
+            FunctionTool(name="slots", input_schema={"type": "object", "properties": {}}),
+        ],
+    )
+    (built,) = build_text_bodies(BatchProvider.GOOGLE, "gemini-helium", [request], strict=True)
+    _, replay, answer = built.body["contents"]
+    assert replay == {"role": "model", "parts": parts}
+    assert answer["role"] == "user"
+    assert answer["parts"][0]["functionResponse"]["id"] == "b"
 
 
 def test_google_system_messages_preserve_order_and_gemma_prefixes_them() -> None:
@@ -33,7 +101,8 @@ def test_google_system_messages_preserve_order_and_gemma_prefixes_them() -> None
     ]
 
 
-def test_google_preserves_thought_signatures_on_continuation_parts() -> None:
+@pytest.mark.parametrize("model", ["gemini-3-pro", "gemini-4-neon", "gemini-helium"])
+def test_google_preserves_thought_signatures_on_continuation_parts(model: str) -> None:
     contents, system_instruction = google_messages(
         {
             "messages": [
@@ -69,7 +138,7 @@ def test_google_preserves_thought_signatures_on_continuation_parts() -> None:
                 }
             ]
         },
-        "gemini-3-pro",
+        model,
     )
 
     assert system_instruction is None

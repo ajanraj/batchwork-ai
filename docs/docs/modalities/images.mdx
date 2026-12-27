@@ -49,7 +49,24 @@ async with Batchwork() as client:
     images = (await job.collect())[0].images
 ```
 
-Batchwork sends the request to `/v1/images/generations`. GPT Image returns base64 data. Use `size="auto"` or specify a width and height. With GPT Image 2.6, both sides must be multiples of 16. See the [OpenAI size and quality limits](/docs/providers/openai#image-generation) for pixel and aspect ratio limits. OpenAI accepts `n` and settings such as `outputFormat`, `outputCompression` and `quality`. Omit `aspect_ratio` and `seed`.
+Batchwork sends the request to `/v1/images/generations`. GPT Image returns base64 data. Use `size="auto"` or specify a width and height. With GPT Image 2.6, both sides must be multiples of 16. See the [OpenAI size and quality limits](/docs/providers/openai#image-generation). Omit `aspect_ratio` and `seed`.
+
+### Animated GIFs and SVGs
+
+If your OpenAI project has GIF access, put one prompt per line in `animations.txt`. For example, try “A compass needle swings north and settles.” This command asks for eight frames at 120 milliseconds each.
+
+```bash
+batchwork run images animations.txt \
+  --model openai/gpt-image-2.6-flare \
+  --provider-options '{
+    "outputFormat": "gif",
+    "frameCount": 8,
+    "frameDurationMs": 120
+  }' \
+  --output-dir ./animations
+```
+
+For an SVG, use `--n 1 --provider-options '{"outputFormat":"svg"}'` and a fresh output directory. The CLI saves animations as `.gif`. It saves SVG bytes as `.bin` and records `image/svg+xml` in `manifest.json`. Inspect the file before renaming it to `.svg`. See the [GPT Image 2.6 options](/docs/providers/openai#gpt-image-26) for project access and frame limits.
 
 ## Google Gemini
 

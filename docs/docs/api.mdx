@@ -50,7 +50,7 @@ During `wait()`, the client retries temporary status failures within your deadli
 
 Use `provider/model`. The aliases `gemini` and `togetherai` select `google` and `together`. The default model kind is `ModelKind.RESPONSES` for xAI and `ModelKind.CHAT` for other providers.
 
-Use `ModelSpec` to set `provider`, `model_id` and optionally `kind`. Choose `CHAT`, `RESPONSES` or `COMPLETION` when the provider supports that endpoint. For example, `ModelSpec(provider=BatchProvider.XAI, model_id="grok-4.3", kind=ModelKind.CHAT)` selects xAI Chat Completions. See [Configuration](/docs/configuration#models).
+Use `ModelSpec` to set `provider`, `model_id` and optionally `kind`. Choose `CHAT`, `RESPONSES` or `COMPLETION` when the provider supports that endpoint. For example, `ModelSpec(provider=BatchProvider.XAI, model_id="grok-4.7", kind=ModelKind.CHAT)` selects xAI Chat Completions. See [Configuration](/docs/configuration#models).
 
 ## Requests and configuration
 

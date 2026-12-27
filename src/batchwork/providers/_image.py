@@ -1,10 +1,11 @@
-"""Adapter-owned image-generation capability validation."""
+"""Adapter-owned image generation and editing options."""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping
 
+from batchwork._serialization import _provider_options
 from batchwork._typing import is_string_mapping
 from batchwork.errors import (
     _LimitExceededError,
@@ -55,6 +56,39 @@ _XAI_ASPECT_RATIOS = frozenset(
 _OPENAI_GPT_SIZES = frozenset({"1024x1024", "1024x1536", "1536x1024"})
 _OPENAI_DALLE_3_SIZES = frozenset({"1024x1024", "1024x1792", "1792x1024"})
 _OPENAI_DALLE_2_SIZES = frozenset({"256x256", "512x512", "1024x1024"})
+OPENAI_IMAGE_OPTIONS = {
+    "background": "background",
+    "complexity": "complexity",
+    "frameCount": "frame_count",
+    "frameDurationMs": "frame_duration_ms",
+    "moderation": "moderation",
+    "outputCompression": "output_compression",
+    "outputFormat": "output_format",
+    "quality": "quality",
+    "style": "style",
+    "svg": "svg",
+    "user": "user",
+}
+_OPENAI_EDIT_ALIASES = {v: k for k, v in OPENAI_IMAGE_OPTIONS.items() if k != v}
+
+
+def normalize_openai_edit_options(item: dict[str, object]) -> None:
+    """Normalize a private copy of one edit or its defaults before merging the two."""
+    options = _provider_options(item, BatchProvider.OPENAI)
+    if not options:
+        return
+    for alias, key in _OPENAI_EDIT_ALIASES.items():
+        if alias in options:
+            if key in options:
+                raise _OptionConflictError(
+                    f'batchwork: specify either "{alias}" or "{key}" in provider options.'
+                )
+            options[key] = options.pop(alias)
+    # Older clients put these settings in OpenAI options, which override the same row.
+    for key in ("n", "size"):
+        if key in options:
+            item[key] = options.pop(key)
+    item["provider_options"] = {"openai": options}
 
 
 def _value(item: Mapping[str, object], snake: str) -> object | None:
@@ -66,17 +100,7 @@ def _value(item: Mapping[str, object], snake: str) -> object | None:
 
 def _allowed_options(provider: BatchProvider) -> frozenset[str]:
     return {
-        BatchProvider.OPENAI: frozenset(
-            {
-                "background",
-                "moderation",
-                "outputCompression",
-                "outputFormat",
-                "quality",
-                "style",
-                "user",
-            }
-        ),
+        BatchProvider.OPENAI: frozenset(OPENAI_IMAGE_OPTIONS),
         BatchProvider.GOOGLE: frozenset(
             {
                 "googleSearch",
@@ -92,10 +116,15 @@ def _allowed_options(provider: BatchProvider) -> frozenset[str]:
     }[provider]
 
 
-def _validate_count(provider: BatchProvider, model_id: str, item: Mapping[str, object]) -> None:
+def image_count(item: Mapping[str, object]) -> int:
     n = item.get("n", 1)
     if not isinstance(n, int) or isinstance(n, bool) or n < 1:
         raise _UnsupportedSettingError('batchwork: canonical setting "n" must be positive.')
+    return n
+
+
+def _validate_count(provider: BatchProvider, model_id: str, item: Mapping[str, object]) -> None:
+    n = image_count(item)
     maximum = 1 if provider is BatchProvider.GOOGLE or model_id.startswith("dall-e-3") else 10
     if n > maximum:
         raise _LimitExceededError(
@@ -104,7 +133,7 @@ def _validate_count(provider: BatchProvider, model_id: str, item: Mapping[str, o
         )
 
 
-def validate_openai_size(model_id: str, size: object) -> None:
+def _validate_openai_size(model_id: str, size: object, *, animated: bool) -> None:
     if size is None:
         return
     if model_id.startswith("dall-e-3"):
@@ -118,10 +147,13 @@ def validate_openai_size(model_id: str, size: object) -> None:
         valid = False
         if match:
             width, height = map(int, match.groups())
-            valid = (
-                width % 16 == height % 16 == 0
-                and max(width, height) <= min(3840, 3 * min(width, height))
-                and 655_360 <= width * height <= 8_294_400
+            # GIFs have a separate, model-dependent pixel budget across all frames.
+            valid = width % 16 == height % 16 == 0 and (
+                animated
+                or (
+                    max(width, height) <= min(3840, 3 * min(width, height))
+                    and 655_360 <= width * height <= 8_294_400
+                )
             )
     else:
         valid = isinstance(size, str) and size in _OPENAI_GPT_SIZES
@@ -158,7 +190,9 @@ def _validate_canonical_settings(
                 f'aspect_ratio "{aspect}".'
             )
     if provider is BatchProvider.OPENAI:
-        validate_openai_size(model_id, item.get("size"))
+        _validate_openai_size(
+            model_id, item.get("size"), animated=options.get("outputFormat") == "gif"
+        )
 
     image_config = options.get("imageConfig")
     if aspect is not None and (
@@ -175,7 +209,36 @@ def _validate_canonical_settings(
         )
 
 
-def _validate_openai_options(model_id: str, options: Mapping[str, object]) -> None:
+def _validate_svg_author(svg: object) -> None:
+    if not is_string_mapping(svg) or set(svg) - {"model", "reasoning"}:
+        raise _ProviderOptionError("batchwork: svg accepts only model and optional reasoning.")
+    model = svg.get("model")
+    if not isinstance(model, str) or not model.strip():
+        raise _ProviderOptionError("batchwork: svg.model must be a non-empty model name.")
+    reasoning = svg.get("reasoning")
+    if reasoning is not None:
+        if not is_string_mapping(reasoning) or set(reasoning) - {"effort"}:
+            raise _ProviderOptionError("batchwork: svg.reasoning accepts only effort.")
+        if reasoning.get("effort") not in (
+            None,
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+        ):
+            raise _ProviderOptionError(
+                "batchwork: svg.reasoning.effort must be none, minimal, low, medium, "
+                "high, xhigh or max."
+            )
+
+
+def _validate_openai_options(
+    model_id: str, item: Mapping[str, object], options: Mapping[str, object]
+) -> None:
+    formats = {"jpeg", "png", "webp"}
     if model_id.startswith("dall-e-3"):
         model_options = {"quality", "style", "user"}
         quality_values = {"hd", "standard"}
@@ -194,27 +257,35 @@ def _validate_openai_options(model_id: str, options: Mapping[str, object]) -> No
         quality_values = {"auto", "high", "low", "medium"}
         if model_id.startswith(("gpt-image-2.5", "gpt-image-2.6")):
             quality_values.update({"xhigh", "max"})
+        if model_id.startswith("gpt-image-2.6-"):
+            model_options.update({"complexity", "frameCount", "frameDurationMs", "svg"})
+            formats.update({"svg", "gif"})
     unsupported = sorted(set(options) - model_options)
     if unsupported:
         raise _ProviderOptionError(
             f'batchwork: provider option "{unsupported[0]}" is not supported by '
             f'OpenAI image model "{model_id}".'
         )
-    if "outputCompression" in options:
-        compression = options["outputCompression"]
-        if (
-            not isinstance(compression, int)
-            or isinstance(compression, bool)
-            or not 0 <= compression <= 100
-        ):
+    for key, minimum, maximum in (
+        ("outputCompression", 0, 100),
+        ("frameCount", 2, 16),
+        ("frameDurationMs", 20, 2000),
+    ):
+        if key not in options:
+            continue
+        value = options[key]
+        if not isinstance(value, int) or isinstance(value, bool) or not minimum <= value <= maximum:
             raise _ProviderOptionError(
-                'batchwork: provider option "outputCompression" must be an integer '
-                "between 0 and 100."
+                f'batchwork: provider option "{key}" must be an integer '
+                f"between {minimum} and {maximum}."
             )
+        if key != "outputCompression" and options.get("outputFormat") != "gif":
+            raise _ProviderOptionError(f'batchwork: {key} requires outputFormat="gif".')
     enum_options = {
         "background": {"auto", "opaque", "transparent"},
+        "complexity": {"low", "medium", "high"},
         "moderation": {"auto", "low"},
-        "outputFormat": {"jpeg", "png", "webp"},
+        "outputFormat": formats,
         "quality": quality_values,
         "style": {"natural", "vivid"},
     }
@@ -231,10 +302,18 @@ def _validate_openai_options(model_id: str, options: Mapping[str, object]) -> No
             'batchwork: provider option "outputCompression" requires '
             '"outputFormat" to be "jpeg" or "webp".'
         )
-    if options.get("background") == "transparent" and output_format == "jpeg":
+    if options.get("background") == "transparent" and output_format not in {"png", "webp"}:
         raise _ProviderOptionError(
-            "batchwork: transparent background is incompatible with JPEG output."
+            "batchwork: a transparent background requires PNG or WebP output."
         )
+    if output_format == "svg" and item.get("n", 1) != 1:
+        raise _ProviderOptionError("batchwork: SVG output requires n=1.")
+    if "svg" in options:
+        if output_format != "svg":
+            raise _ProviderOptionError('batchwork: svg requires outputFormat="svg".')
+        _validate_svg_author(options["svg"])
+    if output_format == "gif" and item.get("mask") is not None:
+        raise _ProviderOptionError("batchwork: GIF edits do not support a mask.")
 
 
 def _validate_google_options(options: Mapping[str, object]) -> None:
@@ -315,6 +394,7 @@ def validate_image_preflight(
     string_options = {
         BatchProvider.OPENAI: {
             "background",
+            "complexity",
             "moderation",
             "outputFormat",
             "quality",
@@ -329,8 +409,29 @@ def validate_image_preflight(
             raise _ProviderOptionError(f'batchwork: provider option "{key}" must be a string.')
 
     if provider is BatchProvider.OPENAI:
-        _validate_openai_options(model_id, options)
+        _validate_openai_options(model_id, item, options)
     elif provider is BatchProvider.GOOGLE:
         _validate_google_options(options)
     else:
         _validate_xai_options(options)
+
+
+def validate_openai_edit_preflight(
+    model_id: str, item: Mapping[str, object], options: Mapping[str, object]
+) -> None:
+    conflicts = options.keys() & {"model", "prompt", "images", "mask"}
+    if conflicts:
+        key = min(conflicts)
+        raise _OptionConflictError(
+            f'batchwork: set "{key}" on the edit request, outside provider options.'
+        )
+    # Preserve native edit fields such as input_fidelity while checking shared image settings.
+    common = {key: value for key, value in options.items() if key in OPENAI_IMAGE_OPTIONS}
+    validate_image_preflight(BatchProvider.OPENAI, model_id, item, common)
+    if options.get("markup") is not None and item.get("mask") is not None:
+        raise _OptionConflictError("batchwork: use either a mask or markup for an OpenAI edit.")
+    if options.get("outputFormat") in {"gif", "svg"}:
+        if options.get("stream") or options.get("partial_images"):
+            raise _ProviderOptionError("batchwork: GIF and SVG edits cannot stream partial images.")
+        if options["outputFormat"] == "svg" and options.get("prompt_rewriter") is not None:
+            raise _ProviderOptionError("batchwork: SVG edits do not support prompt_rewriter.")
