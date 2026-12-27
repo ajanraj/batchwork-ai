@@ -49,11 +49,13 @@ class CliFailure(Exception):
         return self.envelope.error.exit_code
 
 
-class TerminationRequested(Exception):
+# asyncio propagates these two base classes from I/O callbacks. Other exceptions
+# can be logged as a transport failure while the CLI keeps polling.
+class TerminationRequested(SystemExit):
     """Raised by the installed CLI's SIGTERM handler."""
 
 
-class InterruptionRequested(Exception):
+class InterruptionRequested(KeyboardInterrupt):
     """Raised by the installed CLI's SIGINT handler."""
 
 

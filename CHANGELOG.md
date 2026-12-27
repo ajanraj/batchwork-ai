@@ -14,11 +14,13 @@ Check token usage in the terminal, review saved jobs offline and use newer model
 - `batchwork --human list` shows saved counts without contacting the provider. A complete result download can fill in missing usage in any output mode. An invalid token count no longer hides an otherwise successful result.
 - The CLI backs up registry versions 1 through 3 before upgrading to version 4. Existing jobs keep their IDs and aliases. Run `status` or `results` to populate usage for an older job.
 - Two CLI processes can now open a new registry at the same time without mistaking a concurrent setup for an unversioned database.
+- Direct recovery commands keep your connection overrides and use `--no-profile` to avoid picking up credentials from a different default profile.
+- Interrupting `wait` while the CLI reads a provider response now stops local polling reliably. The remote job keeps running.
 
 ### Provider changes
 
 - **OpenAI** supports GPT-6 reasoning controls and custom dimensions for GPT Image 2 generation and edits. Batchwork checks incompatible settings before upload.
-- **Azure OpenAI** accepts Responses batches from the CLI and reads OpenAI options under `openai`. Saved jobs remember the resource used at submission. An explicit authorization header takes precedence over an ambient API key.
+- **Azure OpenAI** accepts Responses batches from the CLI and reads OpenAI options under `openai`. New jobs remember the resource used at submission. For jobs saved with `AZURE_RESOURCE_NAME` in 0.3.0, keep that variable set to the original resource. An authorization header skips automatic key lookup. Gateways that require both headers can still use an explicitly selected API key.
 - **Anthropic** accepts a JSON schema through `outputFormat`. Recognized Claude 5 models use the updated output limits and omit unsupported sampling controls.
 - **Google Gemini** can stream results from a file as well as read inline responses. Batchwork checks the 20 MiB inline limit and supports new embedding settings and image sizes.
 - **Groq** accepts `includeReasoning`. Choose it or `reasoningFormat` for a given request.
