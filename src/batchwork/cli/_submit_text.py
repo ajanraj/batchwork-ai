@@ -42,7 +42,7 @@ from batchwork.errors import (
 from batchwork.job import BatchJob
 from batchwork.media import DefaultMediaResolver
 from batchwork.providers._capabilities import supports_batch_metadata
-from batchwork.providers._environment import BASE_URL_ENV, api_key_variable
+from batchwork.providers._environment import API_KEY_NAMES, BASE_URL_ENV, api_key_variable
 from batchwork.providers.azure import has_caller_auth, resource_endpoint
 from batchwork.types import (
     BatchDefaults,
@@ -375,9 +375,6 @@ def resolve_route_descriptor(
     header_env: Sequence[str],
     profile: ProviderConfig | None = None,
 ) -> RegistryRoute:
-    selected_key_env = (
-        api_key_env or (profile.api_key_env if profile else None) or api_key_variable(provider)
-    )
     selected_base_url = (
         base_url
         if base_url is not None
@@ -409,6 +406,14 @@ def resolve_route_descriptor(
     for name, variable in command_header_variables.items():
         literal_headers.pop(name, None)
         header_variables[name] = variable
+    selected_key_env = api_key_env or (profile.api_key_env if profile else None)
+    if selected_key_env is None:
+        # Unused ambient keys must not change the identity of a header-authenticated job.
+        selected_key_env = (
+            API_KEY_NAMES[provider][0]
+            if provider is BatchProvider.AZURE and has_caller_auth(header_variables)
+            else api_key_variable(provider)
+        )
     descriptor = {
         "provider": provider.value,
         "base_url": normalized_base_url or "default",

@@ -112,15 +112,28 @@ def test_azure_route_identifies_the_resource_and_rejects_a_url_as_a_name(
 def test_azure_authorization_header_does_not_attach_an_unrelated_api_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("AZURE_API_KEY", "unrelated-key")
-    monkeypatch.setenv("AZURE_TEST_AUTH", "Bearer test")
-    route = resolve_route_descriptor(
-        BatchProvider.AZURE,
-        api_key_env=None,
-        base_url="https://r.openai.azure.com",
-        header=(),
-        header_env=("Authorization=AZURE_TEST_AUTH",),
+    from batchwork.cli._config import ProviderConfig
+
+    profile = ProviderConfig(
+        base_url="https://r.openai.azure.com", header_env={"authorization": "AZURE_TEST_AUTH"}
     )
+
+    def resolve() -> RegistryRoute:
+        return resolve_route_descriptor(
+            BatchProvider.AZURE,
+            api_key_env=None,
+            base_url=None,
+            header=(),
+            header_env=(),
+            profile=profile,
+        )
+
+    monkeypatch.delenv("AZURE_API_KEY", raising=False)
+    monkeypatch.delenv("AZURE_OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("AZURE_TEST_AUTH", "Bearer test")
+    route = resolve()
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "unrelated-key")
+    assert resolve().fingerprint == route.fingerprint
     resolved = resolve_registered_route(BatchProvider.AZURE, route)
     assert resolved.api_key is None
     assert resolved.headers == {"authorization": "Bearer test"}
