@@ -158,7 +158,12 @@ def _is_gemini_4_or_helium(model_id: str) -> bool:
 
 def _supports_google_tool_context(model_id: str) -> bool:
     """These models can combine built-in tools with functions and replay rich results."""
-    return "gemini-3" in model_id.lower() or _is_gemini_4_or_helium(model_id)
+    name = model_id.lower().rsplit("/", 1)[-1]
+    return (
+        name in {"gemini-pro-latest", "gemini-flash-latest"}
+        or name.startswith("gemini-3")
+        or _is_gemini_4_or_helium(model_id)
+    )
 
 
 def _openai_reasoning_enabled(model_id: str, options: Mapping[str, object]) -> bool:

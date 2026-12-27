@@ -1113,13 +1113,13 @@ def _defined_tool(
         wire.update(_mapped_options(args, mappings))
         return wire
     if provider == BatchProvider.GOOGLE:
-        latest = model_id in {
-            "gemini-flash-latest",
-            "gemini-flash-lite-latest",
-            "gemini-pro-latest",
-        }
         tool_context = _supports_google_tool_context(model_id)
-        if not (tool_context or latest or "gemini-2" in model_id or "nano-banana" in model_id):
+        if not (
+            tool_context
+            or model_id == "gemini-flash-lite-latest"
+            or "gemini-2" in model_id
+            or "nano-banana" in model_id
+        ):
             return None
         if identifier == "google.google_search":
             return {"googleSearch": dict(args)}

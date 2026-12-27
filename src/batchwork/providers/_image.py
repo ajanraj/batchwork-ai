@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 
+from batchwork._serialization import _provider_options
 from batchwork._typing import is_string_mapping
 from batchwork.errors import (
     _LimitExceededError,
@@ -68,7 +69,26 @@ OPENAI_IMAGE_OPTIONS = {
     "svg": "svg",
     "user": "user",
 }
-OPENAI_EDIT_ALIASES = {v: k for k, v in OPENAI_IMAGE_OPTIONS.items() if k != v}
+_OPENAI_EDIT_ALIASES = {v: k for k, v in OPENAI_IMAGE_OPTIONS.items() if k != v}
+
+
+def normalize_openai_edit_options(item: dict[str, object]) -> None:
+    """Normalize a private copy of one edit or its defaults before merging the two."""
+    options = _provider_options(item, BatchProvider.OPENAI)
+    if not options:
+        return
+    for alias, key in _OPENAI_EDIT_ALIASES.items():
+        if alias in options:
+            if key in options:
+                raise _OptionConflictError(
+                    f'batchwork: specify either "{alias}" or "{key}" in provider options.'
+                )
+            options[key] = options.pop(alias)
+    # Older clients put these settings in OpenAI options, which override the same row.
+    for key in ("n", "size"):
+        if key in options:
+            item[key] = options.pop(key)
+    item["provider_options"] = {"openai": options}
 
 
 def _value(item: Mapping[str, object], snake: str) -> object | None:
@@ -96,10 +116,15 @@ def _allowed_options(provider: BatchProvider) -> frozenset[str]:
     }[provider]
 
 
-def _validate_count(provider: BatchProvider, model_id: str, item: Mapping[str, object]) -> None:
+def image_count(item: Mapping[str, object]) -> int:
     n = item.get("n", 1)
     if not isinstance(n, int) or isinstance(n, bool) or n < 1:
         raise _UnsupportedSettingError('batchwork: canonical setting "n" must be positive.')
+    return n
+
+
+def _validate_count(provider: BatchProvider, model_id: str, item: Mapping[str, object]) -> None:
+    n = image_count(item)
     maximum = 1 if provider is BatchProvider.GOOGLE or model_id.startswith("dall-e-3") else 10
     if n > maximum:
         raise _LimitExceededError(
@@ -394,7 +419,7 @@ def validate_image_preflight(
 def validate_openai_edit_preflight(
     model_id: str, item: Mapping[str, object], options: Mapping[str, object]
 ) -> None:
-    conflicts = options.keys() & {"model", "prompt", "images", "mask", "n", "size"}
+    conflicts = options.keys() & {"model", "prompt", "images", "mask"}
     if conflicts:
         key = min(conflicts)
         raise _OptionConflictError(

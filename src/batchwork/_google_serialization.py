@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 from ._serialization import _messages, _provider_options, _source, _wire
 from ._text_validation import _supports_google_tool_context
 from ._typing import is_string_mapping
+from .errors import BatchworkError
 from .types import BatchProvider
 
 SKIP_THOUGHT_SIGNATURE_VALIDATOR = "skip_thought_signature_validator"
@@ -126,6 +127,16 @@ def _part(
     if not is_string_mapping(part):
         return part
     kind = part.get("type")
+    if assistant and kind == "custom":
+        custom_kind = part.get("kind")
+        if isinstance(custom_kind, str) and custom_kind.startswith("google."):
+            # A signed Gemini part must be replayed exactly, without the Batchwork wrapper.
+            native_part = _provider_options(part, BatchProvider.GOOGLE)
+            if not native_part:
+                raise BatchworkError(
+                    "batchwork: pass the original Gemini part in provider_options['google']."
+                )
+            return native_part
     if kind == "text":
         converted = {"text": part.get("text", "")}
         return _with_signature(converted, part) if assistant else converted

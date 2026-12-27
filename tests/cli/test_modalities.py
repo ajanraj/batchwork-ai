@@ -200,6 +200,26 @@ def test_submit_image_edits_emits_registered_job_and_edit_endpoint(
     assert lines[0]["body"]["frame_duration_ms"] == 120
 
 
+def test_native_image_edit_count_needs_large_batch_authorization(
+    tmp_path: Path,
+    fake_batch: tuple[str, list[tuple[str, str, dict[str, str], bytes]]],
+) -> None:
+    base_url, requests = fake_batch
+    result = _submit(
+        tmp_path,
+        base_url,
+        "image-edits",
+        '{"prompt":"Crop.","images":[{"file_id":"photo"}]}\n' * 11,
+        model="openai/gpt-image-2.6-flare",
+        extra=["--provider-options", '{"n":10}'],
+    )
+    assert result.exit_code == 2
+    error = json.loads(result.stderr)["error"]
+    assert error["code"] == "large_batch_not_allowed"
+    assert "110 requested generated images" in error["message"]
+    assert not requests
+
+
 @pytest.mark.parametrize(
     ("extra", "endpoint", "content_key"),
     [

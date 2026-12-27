@@ -1312,26 +1312,13 @@ _VIDEO_OPTION_KEYS = frozenset(
 
 
 def _merge_item(
-    base: Mapping[str, object],
-    request: Mapping[str, object],
-    provider: BatchProvider,
-    *,
-    option_aliases: Mapping[str, str] | None = None,
+    base: Mapping[str, object], request: Mapping[str, object], provider: BatchProvider
 ) -> dict[str, object]:
     item = {**base, **{key: value for key, value in request.items() if value is not None}}
-    defaults = _provider_options(base, provider)
-    overrides = _provider_options(request, provider)
-    if option_aliases:
-        # Resolve aliases before merging so request options always override defaults.
-        for options in (defaults, overrides):
-            for alias, key in option_aliases.items():
-                if alias in options:
-                    if key in options:
-                        raise _OptionConflictError(
-                            f'batchwork: specify either "{alias}" or "{key}" in provider options.'
-                        )
-                    options[key] = options.pop(alias)
-    merged_options = {**defaults, **overrides}
+    merged_options = {
+        **_provider_options(base, provider),
+        **_provider_options(request, provider),
+    }
     if merged_options:
         item.pop("providerOptions", None)
         item["provider_options"] = {provider.value: merged_options}
@@ -1375,8 +1362,8 @@ def build_image_edit_bodies(
     strict: bool = False,
 ) -> list[BuiltRequest]:
     from .providers._image import (
-        OPENAI_EDIT_ALIASES,
         OPENAI_IMAGE_OPTIONS,
+        normalize_openai_edit_options,
         validate_openai_edit_preflight,
     )
 
@@ -1389,9 +1376,12 @@ def build_image_edit_bodies(
     validate_request_count(requests, limits)
     base = _mapping(defaults)
     built: list[BuiltRequest] = []
-    aliases = OPENAI_EDIT_ALIASES if provider is BatchProvider.OPENAI else None
+    if provider is BatchProvider.OPENAI:
+        normalize_openai_edit_options(base)
     for custom_id, request in _assigned(requests):
-        item = _merge_item(base, request, provider, option_aliases=aliases)
+        if provider is BatchProvider.OPENAI:
+            normalize_openai_edit_options(request)
+        item = _merge_item(base, request, provider)
         options = _strict_options(item, provider) if strict else _provider_options(item, provider)
         prompt = item.get("prompt")
         if not isinstance(prompt, str):

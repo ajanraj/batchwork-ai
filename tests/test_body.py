@@ -619,7 +619,15 @@ def test_anthropic_serializes_tagged_files_and_structured_tool_outputs() -> None
 
 
 @pytest.mark.parametrize(
-    "model", ["gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-neon", "gemini-helium"]
+    "model",
+    [
+        "gemini-4-hydrogen",
+        "gemini-4-carbon",
+        "gemini-4-neon",
+        "gemini-helium",
+        "gemini-flash-latest",
+        "gemini-pro-latest",
+    ],
 )
 def test_google_search_and_function_tools_survive_batch_preparation(model: str) -> None:
     search = ProviderDefinedTool(id="google.google_search", name="search")
@@ -1036,6 +1044,24 @@ def test_gpt_image_26_formats_on_both_endpoints(model: str, edit: bool) -> None:
         assert not {"outputFormat", "frameCount", "frameDurationMs"} & built.body.keys()
 
 
+def test_openai_edit_accepts_native_count_and_size_before_merging_defaults() -> None:
+    edit = {"prompt": "Crop.", "images": [{"file_id": "photo"}]}
+    default, top_level, native = build_image_edit_bodies(
+        BatchProvider.OPENAI,
+        "gpt-image-2.6-flare",
+        [
+            edit,
+            {**edit, "n": 1, "size": "1024x1024"},
+            {**edit, "provider_options": {"openai": {"n": 3, "size": "1024x1536"}}},
+        ],
+        defaults={"provider_options": {"openai": {"n": 2, "size": "1536x1024"}}},
+        strict=True,
+    )
+    assert (default.body["n"], default.body["size"]) == (2, "1536x1024")
+    assert (top_level.body["n"], top_level.body["size"]) == (1, "1024x1024")
+    assert (native.body["n"], native.body["size"]) == (3, "1024x1536")
+
+
 def test_openai_edit_keeps_native_fields_and_applies_request_overrides() -> None:
     (built,) = build_image_edit_bodies(
         BatchProvider.OPENAI,
@@ -1102,7 +1128,9 @@ def test_older_gpt_image_models_reject_26_options(options: dict[str, str]) -> No
     ("options", "error"),
     [
         ({"output_format": "svg", "outputFormat": "png"}, "outputFormat"),
-        ({"output_format": "svg", "n": 2}, "outside provider options"),
+        ({"output_format": "svg", "n": 2}, "n=1"),
+        ({"size": "17x17"}, "does not support image size"),
+        ({"n": 11}, "at most 10"),
         ({"output_format": "gif", "frame_duration_ms": 2010}, "frameDurationMs"),
         ({"outputFormat": "gif", "partial_images": 1}, "partial images"),
         ({"output_format": "svg", "prompt_rewriter": True}, "prompt_rewriter"),
