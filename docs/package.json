@@ -11,9 +11,9 @@
     "deploy": "wrangler pages deploy dist"
   },
   "dependencies": {
-    "blume": "1.1.2"
+    "blume": "2.3.2"
   },
   "devDependencies": {
-    "wrangler": "^4.112.0"
+    "wrangler": "^4.177.0"
   }
 }
