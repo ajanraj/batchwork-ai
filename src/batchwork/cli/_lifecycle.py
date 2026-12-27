@@ -64,6 +64,7 @@ from ._registry import (
     is_record_id,
     update_job,
 )
+from ._signals import interruptible_io
 from ._state import OutputMode, RootOptions
 from ._submit_text import (
     ResolvedRoute,
@@ -558,7 +559,7 @@ async def status_job(root: RootOptions, options: LifecycleOptions) -> LifecycleR
     resolved = resolve_job(root, options)
     active = _activate("status", resolved)
     try:
-        async with Batchwork() as client:
+        async with interruptible_io(), Batchwork() as client:
             job = await _retry_read(lambda: client.get_batch(_ref(resolved)))
     except (InterruptionRequested, TerminationRequested) as error:
         raise _signal_failure(error, "status", resolved) from None
@@ -589,7 +590,7 @@ async def wait_job(
     try:
         try:
             async with asyncio.timeout(timeout_seconds):
-                async with Batchwork() as client:
+                async with interruptible_io(), Batchwork() as client:
                     job = await _retry_read(
                         lambda: client.get_batch(_ref(resolved)), deadline=deadline
                     )
@@ -711,7 +712,7 @@ async def results_job(
     snapshot: BatchSnapshot | None = None
     job = None
     try:
-        async with Batchwork() as client:
+        async with interruptible_io(), Batchwork() as client:
             for attempt in range(_READ_ATTEMPTS):
                 # Keep streaming modes bounded and discard counts from abandoned attempts.
                 result_usage: BatchUsage | None = None
@@ -839,7 +840,7 @@ async def cancel_job(root: RootOptions, options: LifecycleOptions) -> LifecycleR
     active = _activate("cancel", resolved)
     snapshot: BatchSnapshot | None = None
     try:
-        async with Batchwork() as client:
+        async with interruptible_io(), Batchwork() as client:
             job = await client.get_batch(_ref(resolved))
             if not is_terminal_status(job.status):
                 await job._request_cancel()

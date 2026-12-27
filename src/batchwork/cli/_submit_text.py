@@ -100,6 +100,7 @@ from ._input import (
     load_video_requests,
 )
 from ._registry import RegistryRoute, insert_job
+from ._signals import interruptible_io
 from ._state import OutputMode, RootOptions
 from ._volume import WorkloadVolume, require_large_batch_authorization
 
@@ -615,7 +616,8 @@ async def _submit_to_provider(
     global _active_submission_context
     _active_submission_context = context
     try:
-        job = await submit()
+        async with interruptible_io():
+            job = await submit()
     except (InterruptionRequested, TerminationRequested) as error:
         _active_submission_context = None
         raise _unknown_submission_signal_failure(

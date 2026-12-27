@@ -15,7 +15,7 @@ Check token usage in the terminal, review saved jobs offline and use newer model
 - The CLI backs up registry versions 1 through 3 before upgrading to version 4. Existing jobs keep their IDs and aliases. Run `status` or `results` to populate usage for an older job.
 - Two CLI processes can now open a new registry at the same time without mistaking a concurrent setup for an unversioned database.
 - Direct recovery commands keep your connection overrides and use `--no-profile` to avoid picking up credentials from a different default profile.
-- Interrupting `wait` while the CLI reads a provider response now stops local polling reliably. The remote job keeps running.
+- Interrupting `wait` while the CLI connects or reads a response stops local polling and prints the command to resume it. The remote job keeps running.
 
 ### Provider changes
 
