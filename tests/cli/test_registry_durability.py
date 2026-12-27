@@ -213,6 +213,35 @@ def test_registry_check_reports_explicit_integrity_result(tmp_path: Path) -> Non
     }
 
 
+def test_another_client_can_finish_setup_before_the_first_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "registry.sqlite3"
+    read_version = registry_module._user_version
+
+    def insert(job_id: str) -> None:
+        insert_job(
+            path,
+            name=None,
+            model="openai/gpt-test",
+            profile=None,
+            route=_route(),
+            snapshot=_snapshot(job_id),
+            registered_at=datetime.now(UTC),
+        )
+
+    def finish_setup(connection: sqlite3.Connection) -> int:
+        version = read_version(connection)
+        monkeypatch.setattr(registry_module, "_user_version", read_version)
+        insert("batch_other")
+        return version
+
+    monkeypatch.setattr(registry_module, "_user_version", finish_setup)
+    insert("batch_first")
+    with sqlite3.connect(path) as reader:
+        assert reader.execute("SELECT COUNT(*) FROM jobs").fetchone() == (2,)
+
+
 def test_registry_check_does_not_migrate_supported_older_schema(tmp_path: Path) -> None:
     registry = tmp_path / "registry.sqlite3"
     with sqlite3.connect(registry) as connection:

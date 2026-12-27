@@ -8,7 +8,7 @@ import re
 import shutil
 import sqlite3
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -193,7 +193,9 @@ def _enable_wal(connection: sqlite3.Connection) -> None:
 
 
 @contextmanager
-def _process_lock(path: Path, *, exclusive: bool, create_lock_file: bool = True) -> Iterator[None]:
+def _process_lock(
+    path: Path, *, exclusive: bool, create_lock_file: bool = True
+) -> Generator[None, None, None]:
     deadline = time.monotonic() + BUSY_TIMEOUT_MILLISECONDS / 1_000
     if os.name == "posix":
         import fcntl
@@ -300,6 +302,15 @@ def _migrate(path: Path, connection: sqlite3.Connection) -> None:
     connection.commit()
 
 
+def _has_jobs_table(connection: sqlite3.Connection) -> bool:
+    return (
+        connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'jobs'"
+        ).fetchone()
+        is not None
+    )
+
+
 def _has_job_columns(connection: sqlite3.Connection) -> bool:
     columns = {row[1] for row in connection.execute("PRAGMA table_info(jobs)")}
     return columns.issuperset(_JOB_COLUMNS)
@@ -309,14 +320,13 @@ def _initialize(connection: sqlite3.Connection) -> None:
     connection.execute("BEGIN IMMEDIATE")
     try:
         version = _user_version(connection)
-        has_jobs = connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'jobs'"
-        ).fetchone()
-        if version == CURRENT_SCHEMA_VERSION and has_jobs is not None:
+        if version == CURRENT_SCHEMA_VERSION and _has_job_columns(connection):
             connection.commit()
             return
-        if version != 0 or has_jobs is not None:
+        if version != 0:
             raise RegistrySchemaError("registry changed while it was being initialized")
+        if _has_jobs_table(connection):
+            raise RegistrySchemaError("unversioned registry schema is unsupported")
         connection.execute(SCHEMA)
         connection.execute(f"PRAGMA user_version = {CURRENT_SCHEMA_VERSION}")
     except BaseException:
@@ -326,7 +336,9 @@ def _initialize(connection: sqlite3.Connection) -> None:
 
 
 @contextmanager
-def _open_registry_unlocked(path: Path, *, create: bool) -> Iterator[sqlite3.Connection]:
+def _open_registry_unlocked(
+    path: Path, *, create: bool
+) -> Generator[sqlite3.Connection, None, None]:
     existed = path.exists()
     if not existed and not create:
         raise FileNotFoundError(path)
@@ -344,14 +356,10 @@ def _open_registry_unlocked(path: Path, *, create: bool) -> Iterator[sqlite3.Con
         integrity = _integrity(connection, "quick_check")
         if integrity != "ok":
             raise RegistryIntegrityError(f"registry integrity check failed: {integrity}")
-        has_jobs = connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'jobs'"
-        ).fetchone()
         if version == 0:
-            if has_jobs is not None:
-                raise RegistrySchemaError("unversioned registry schema is unsupported")
+            # Only check for an unversioned table after taking the write lock.
             _initialize(connection)
-        elif has_jobs is None:
+        elif not _has_jobs_table(connection):
             raise RegistrySchemaError("registry jobs table is missing")
         elif version < CURRENT_SCHEMA_VERSION:
             _migrate(path, connection)
@@ -371,7 +379,7 @@ def _open_registry_unlocked(path: Path, *, create: bool) -> Iterator[sqlite3.Con
 
 
 @contextmanager
-def _open_registry(path: Path, *, create: bool) -> Iterator[sqlite3.Connection]:
+def _open_registry(path: Path, *, create: bool) -> Generator[sqlite3.Connection, None, None]:
     if create:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with _process_lock(path, exclusive=False):
@@ -737,20 +745,18 @@ def prune_jobs(path: Path, cutoff_at: datetime, *, commit: bool) -> int:
 def _check_registry_unlocked(path: Path) -> RegistryCheckResult:
     with sqlite3.connect(path, timeout=BUSY_TIMEOUT_MILLISECONDS / 1_000) as connection:
         connection.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MILLISECONDS}")
+        connection.execute("BEGIN")
         version = _user_version(connection)
         if version > CURRENT_SCHEMA_VERSION:
             return RegistryCheckResult(False, version, "unsupported_schema")
         integrity = _integrity(connection, "integrity_check")
         if integrity != "ok":
             return RegistryCheckResult(False, version, integrity)
-        has_jobs = connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'jobs'"
-        ).fetchone()
-        if version == 0 and has_jobs is not None:
+        has_jobs = _has_jobs_table(connection)
+        if version == 0 and has_jobs:
             return RegistryCheckResult(False, version, "unsupported_schema")
         if version > 0 and (
-            has_jobs is None
-            or (version == CURRENT_SCHEMA_VERSION and not _has_job_columns(connection))
+            not has_jobs or (version == CURRENT_SCHEMA_VERSION and not _has_job_columns(connection))
         ):
             return RegistryCheckResult(False, version, "schema_missing")
     return RegistryCheckResult(True, version, integrity)
