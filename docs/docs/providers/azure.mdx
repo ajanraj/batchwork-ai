@@ -39,11 +39,17 @@ batchwork submit text reports.txt --model azure/reports --endpoint responses --p
 
 ## Endpoint and credentials
 
-An explicit `base_url` takes priority over `AZURE_BASE_URL`. If neither is set, Batchwork builds `https://NAME.openai.azure.com/openai/v1` from `AZURE_RESOURCE_NAME`. Give it the resource name alone. The CLI saves the resolved endpoint with the job so you can switch resources later.
+An explicit `base_url` takes priority over `AZURE_BASE_URL`. If neither is set, Batchwork builds `https://NAME.openai.azure.com/openai/v1` from `AZURE_RESOURCE_NAME`. Give it the resource name alone.
+
+Starting in 0.4.0, the CLI saves the resolved endpoint with each new job. If you submitted a job with `AZURE_RESOURCE_NAME` in 0.3.0, set that variable to the original resource before resuming the job. The older registry didn’t store the resource name.
 
 For an Azure host you can supply the bare hostname with `https://`, the `/openai` root or the full `/openai/v1` path. Batchwork preserves custom gateway paths as written.
 
-For key authentication, Batchwork checks `AZURE_API_KEY` first, then `AZURE_OPENAI_API_KEY`. It sends the key in the `api-key` header. If you supply `Authorization` or `api-key` yourself, Batchwork skips the environment lookup. In the CLI, use `--header-env` for those headers.
+For key authentication, Batchwork checks `AZURE_API_KEY` first, then `AZURE_OPENAI_API_KEY`. It sends the key in the `api-key` header. If you supply `Authorization` or `api-key` yourself, Batchwork skips that automatic lookup.
+
+If your gateway needs both headers, pass `--header-env Authorization=GATEWAY_AUTH` and `--api-key-env AZURE_API_KEY`. Set `GATEWAY_AUTH` to the full header value, including the `Bearer` prefix if required. In a profile, use `header_env` and `api_key_env` for the same settings.
+
+Jobs saved by 0.3.0 still use the key variable recorded at submission, even if you also supplied an authorization header. Keep both variables available until those jobs finish.
 
 ## Request translation
 

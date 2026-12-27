@@ -349,32 +349,6 @@ def _output_mode(root: RootOptions, *, streaming: bool = False) -> OutputMode:
     return OutputMode.JSONL if streaming else OutputMode.JSON
 
 
-def _lifecycle_options(
-    job: str,
-    base_url: str | None,
-    api_key_env: str | None,
-    header: tuple[str, ...],
-    header_env: tuple[str, ...],
-    provider: str | None,
-    save: bool,
-    name: str | None,
-    modality: Modality | None,
-    operation: str,
-) -> LifecycleOptions:
-    return LifecycleOptions(
-        job,
-        base_url,
-        api_key_env,
-        header,
-        header_env,
-        provider,
-        save,
-        name,
-        modality,
-        operation,
-    )
-
-
 def _fail_lifecycle(failure: LifecycleFailure, mode: OutputMode) -> None:
     click.echo(render_lifecycle_error(failure, mode), nl=False, err=True)
     raise click.exceptions.Exit(failure.exit_code)
@@ -714,6 +688,11 @@ def _wait_options(function: CommandFunction) -> CommandFunction:
 
 def _direct_routing_options(function: CommandFunction) -> CommandFunction:
     options = (
+        click.option(
+            "--no-profile",
+            is_flag=True,
+            help="Ignore BATCHWORK_PROFILE and default_profile for a direct job reference.",
+        ),
         click.option("--base-url", metavar="URL", help="Use an explicit provider endpoint."),
         click.option(
             "--api-key-env",
@@ -1869,6 +1848,7 @@ def submit_videos(
 def status(
     root: RootOptions,
     job: str,
+    no_profile: bool,
     base_url: str | None,
     api_key_env: str | None,
     header: tuple[str, ...],
@@ -1880,7 +1860,7 @@ def status(
 ) -> None:
     """Refresh and show one current snapshot for JOB."""
     mode = _output_mode(root)
-    options = _lifecycle_options(
+    options = LifecycleOptions(
         job,
         base_url,
         api_key_env,
@@ -1891,6 +1871,7 @@ def status(
         name,
         modality,
         "status",
+        no_profile=no_profile,
     )
     try:
         result = asyncio.run(status_job(root, options))
@@ -1913,6 +1894,7 @@ def status(
 def wait(
     root: RootOptions,
     job: str,
+    no_profile: bool,
     base_url: str | None,
     api_key_env: str | None,
     header: tuple[str, ...],
@@ -1930,7 +1912,7 @@ def wait(
     copyable recovery command.
     """
     mode = _output_mode(root)
-    options = _lifecycle_options(
+    options = LifecycleOptions(
         job,
         base_url,
         api_key_env,
@@ -1941,6 +1923,7 @@ def wait(
         name,
         modality,
         "wait",
+        no_profile=no_profile,
     )
     progress = ProgressReporter(root, mode)
     try:
@@ -1984,6 +1967,7 @@ def wait(
 def results(
     root: RootOptions,
     job: str,
+    no_profile: bool,
     output_dir: Path | None,
     base_url: str | None,
     api_key_env: str | None,
@@ -1996,7 +1980,7 @@ def results(
 ) -> None:
     """Retrieve available terminal results for JOB once, without waiting."""
     mode = _output_mode(root, streaming=True)
-    options = _lifecycle_options(
+    options = LifecycleOptions(
         job,
         base_url,
         api_key_env,
@@ -2007,6 +1991,7 @@ def results(
         name,
         modality,
         "results",
+        no_profile=no_profile,
     )
     if output_dir is not None:
         if (":" in job or provider is not None) and modality != "images":
@@ -2171,6 +2156,7 @@ def results(
 def cancel(
     root: RootOptions,
     job: str,
+    no_profile: bool,
     base_url: str | None,
     api_key_env: str | None,
     header: tuple[str, ...],
@@ -2182,7 +2168,7 @@ def cancel(
 ) -> None:
     """Request cancellation once, unless JOB is already terminal."""
     mode = _output_mode(root)
-    options = _lifecycle_options(
+    options = LifecycleOptions(
         job,
         base_url,
         api_key_env,
@@ -2193,6 +2179,7 @@ def cancel(
         name,
         modality,
         "cancel",
+        no_profile=no_profile,
     )
     try:
         result = asyncio.run(cancel_job(root, options))

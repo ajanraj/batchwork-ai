@@ -68,6 +68,7 @@ from ._state import OutputMode, RootOptions
 from ._submit_text import (
     ResolvedRoute,
     _resolve_route,
+    recovery_route_args,
     resolve_registered_route,
     resolve_route_descriptor,
 )
@@ -85,6 +86,7 @@ class LifecycleOptions:
     name: str | None
     modality: Modality | None = None
     operation: str = "status"
+    no_profile: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,6 +176,7 @@ def duration_seconds(duration: str | None) -> float | None:
 def _direct_flags(options: LifecycleOptions) -> bool:
     return any(
         (
+            options.no_profile,
             options.base_url,
             options.api_key_env,
             options.header,
@@ -216,7 +219,7 @@ def resolve_job(root: RootOptions, options: LifecycleOptions) -> ResolvedJob:
     if provider is not None and provider_job_id is not None:
         if root.profile is not None and _direct_flags(options):
             raise CliUsageError("--profile cannot be combined with direct routing flags.")
-        profile_name, profile = select_profile(loaded, root.profile)
+        profile_name, profile = select_profile(loaded, root.profile, ambient=not options.no_profile)
         route = _resolve_route(
             provider,
             api_key_env=options.api_key_env,
@@ -301,6 +304,7 @@ def resolve_job(root: RootOptions, options: LifecycleOptions) -> ResolvedJob:
             header=(),
             header_env=(),
             profile=settings,
+            legacy_route=record.legacy_route,
         )
         if candidate.fingerprint != record.route.fingerprint:
             direct = record.job.provider_reference
@@ -379,14 +383,8 @@ def _lifecycle_provider_failure(
 
 def _recovery_command(operation: str, resolved: ResolvedJob) -> list[str]:
     command = ["batchwork", operation, resolved.machine_job]
-    if resolved.record is not None:
-        return command
-    route = resolved.route.registry
-    command.extend(["--api-key-env", route.api_key_env])
-    if route.base_url:
-        command.extend(["--base-url", route.base_url])
-    for name, variable in sorted(route.header_env.items()):
-        command.extend(["--header-env", f"{name}={variable}"])
+    if resolved.record is None:
+        command.extend(recovery_route_args(resolved.route.registry))
     return command
 
 

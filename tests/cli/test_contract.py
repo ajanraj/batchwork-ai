@@ -126,7 +126,7 @@ def test_accepted_submission_fixture_has_route_complete_recovery() -> None:
 
     command = document["error"]["recovery"]["command"]
     assert command[:3] == ["batchwork", "status", "openai:batch_example"]
-    assert command[3:] == ["--api-key-env", "EXAMPLE_OPENAI_API_KEY"]
+    assert command[3:] == ["--no-profile", "--api-key-env", "EXAMPLE_OPENAI_API_KEY"]
 
 
 def test_machine_contract_serializes_utc_timestamps_with_z() -> None:

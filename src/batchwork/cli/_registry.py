@@ -77,7 +77,8 @@ CREATE TABLE jobs (
             length(routing_fingerprint) = 64
             AND routing_fingerprint NOT GLOB '*[^0-9a-f]*'
         ),
-    api_key_env TEXT NOT NULL CHECK (length(api_key_env) > 0),
+    api_key_env TEXT CHECK (length(api_key_env) > 0)
+        CHECK (api_key_env IS NOT NULL OR provider = 'azure'),
     base_url TEXT,
     headers_json TEXT NOT NULL,
     header_env_json TEXT NOT NULL,
@@ -99,6 +100,7 @@ CREATE TABLE jobs (
     terminal_at TEXT,
     last_refreshed_at TEXT,
     {_TOKEN_DEFINITIONS},
+    legacy_route INTEGER NOT NULL DEFAULT 0 CHECK (legacy_route IN (0, 1)),
     UNIQUE (provider, provider_job_id, routing_fingerprint),
     CHECK (request_completed + request_failed <= request_total)
 )
@@ -121,7 +123,7 @@ _INSERT_JOB = (
 @dataclass(frozen=True, slots=True)
 class RegistryRoute:
     fingerprint: str
-    api_key_env: str
+    api_key_env: str | None
     base_url: str | None
     headers: dict[str, str]
     header_env: dict[str, str]
@@ -132,6 +134,7 @@ class RegistryJob:
     job: Job
     route: RegistryRoute
     usage: BatchUsage | None = None
+    legacy_route: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -292,7 +295,8 @@ def _migrate(path: Path, connection: sqlite3.Connection) -> None:
         connection.execute("ALTER TABLE jobs RENAME TO jobs_legacy")
         connection.execute(SCHEMA)
         connection.execute(
-            f"INSERT INTO jobs ({_LEGACY_COLUMNS}) SELECT {_LEGACY_COLUMNS} FROM jobs_legacy"
+            f"INSERT INTO jobs ({_LEGACY_COLUMNS}, legacy_route) "
+            f"SELECT {_LEGACY_COLUMNS}, 1 FROM jobs_legacy"
         )
         connection.execute("DROP TABLE jobs_legacy")
         connection.execute(f"PRAGMA user_version = {CURRENT_SCHEMA_VERSION}")
@@ -313,7 +317,7 @@ def _has_jobs_table(connection: sqlite3.Connection) -> bool:
 
 def _has_job_columns(connection: sqlite3.Connection) -> bool:
     columns = {row[1] for row in connection.execute("PRAGMA table_info(jobs)")}
-    return columns.issuperset(_JOB_COLUMNS)
+    return columns.issuperset(_JOB_COLUMNS) and "legacy_route" in columns
 
 
 def _initialize(connection: sqlite3.Connection) -> None:
@@ -596,7 +600,7 @@ def _registry_job(row: sqlite3.Row) -> RegistryJob:
             output_tokens=row["output_tokens"],
             total_tokens=row["total_tokens"],
         )
-    return RegistryJob(job, route, usage)
+    return RegistryJob(job, route, usage, legacy_route=bool(row["legacy_route"]))
 
 
 def get_job(path: Path, selector: str) -> RegistryJob | None:

@@ -10,7 +10,10 @@ import pytest
 from click.testing import CliRunner
 
 from batchwork.cli._commands import cli
+from batchwork.cli._config import ConfigError, ProviderConfig
+from batchwork.cli._lifecycle import LifecycleOptions, resolve_job
 from batchwork.cli._registry import RegistryRoute, adopt_job, insert_job, prune_jobs, update_job
+from batchwork.cli._state import RootOptions
 from batchwork.cli._submit_text import resolve_registered_route, resolve_route_descriptor
 from batchwork.types import BatchProvider, BatchRequestCounts, BatchSnapshot, BatchStatus
 
@@ -91,8 +94,6 @@ def test_route_fingerprint_has_stable_canonical_vector() -> None:
 def test_azure_route_identifies_the_resource_and_rejects_a_url_as_a_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from batchwork.cli._config import ConfigError
-
     def resolve() -> RegistryRoute:
         return resolve_route_descriptor(
             BatchProvider.AZURE, api_key_env=None, base_url=None, header=(), header_env=()
@@ -109,11 +110,52 @@ def test_azure_route_identifies_the_resource_and_rejects_a_url_as_a_name(
         resolve()
 
 
+def test_azure_profile_matches_legacy_resource_job_but_rejects_an_explicit_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("AZURE_BASE_URL", raising=False)
+    monkeypatch.setenv("AZURE_RESOURCE_NAME", "original")
+    monkeypatch.setenv("AZURE_API_KEY", "test-key")
+    monkeypatch.setenv("TEST_HEADER", "Bearer test")
+    config = tmp_path / "config.toml"
+    config.write_text(
+        "schema_version = 1\n[profiles.work.providers.azure.header_env]\n"
+        'Authorization = "TEST_HEADER"\n'
+    )
+    registry = tmp_path / "registry.sqlite3"
+    # Captured with 0.3.0, which used the default key and omitted AZURE_RESOURCE_NAME.
+    route = RegistryRoute(
+        fingerprint="9c731b296a6932fbfc5a7b044be7751daad371d24f44acff9cbc5c1e08b8ee5b",
+        api_key_env="AZURE_API_KEY",
+        base_url=None,
+        headers={},
+        header_env={"authorization": "TEST_HEADER"},
+    )
+    insert_job(
+        registry,
+        name="legacy",
+        profile="work",
+        model="azure/reports",
+        route=route,
+        snapshot=_snapshot("batch_1").model_copy(update={"provider": BatchProvider.AZURE}),
+        registered_at=datetime.now(UTC),
+    )
+    with sqlite3.connect(registry) as connection:
+        connection.execute("PRAGMA user_version = 3")
+    root = RootOptions(config, registry, "work", None, False, False, None)
+    options = LifecycleOptions("legacy", None, None, (), (), None, False, None)
+    resumed = resolve_job(root, options)
+    assert resumed.route.registry == route
+    assert resumed.route.api_key == "test-key"
+
+    monkeypatch.setenv("AZURE_BASE_URL", "https://different.example/v1")
+    with pytest.raises(ConfigError, match="routing fingerprint"):
+        resolve_job(root, options)
+
+
 def test_azure_authorization_header_does_not_attach_an_unrelated_api_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from batchwork.cli._config import ProviderConfig
-
     profile = ProviderConfig(
         base_url="https://r.openai.azure.com", header_env={"authorization": "AZURE_TEST_AUTH"}
     )
@@ -140,7 +182,7 @@ def test_azure_authorization_header_does_not_attach_an_unrelated_api_key(
 
 
 def test_xai_key_fallback_preserves_explicit_selection(monkeypatch: pytest.MonkeyPatch) -> None:
-    def variable(override: str | None = None) -> str:
+    def variable(override: str | None = None) -> str | None:
         return resolve_route_descriptor(
             BatchProvider.XAI, api_key_env=override, base_url=None, header=(), header_env=()
         ).api_key_env

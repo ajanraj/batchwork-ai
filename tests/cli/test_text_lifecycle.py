@@ -1339,6 +1339,7 @@ def test_adoption_alias_collision_preserves_registry_and_returns_direct_recovery
         str(registry),
         "status",
         "openai:batch_123",
+        "--no-profile",
         "--api-key-env",
         "OTHER_OPENAI_KEY",
         "--base-url",

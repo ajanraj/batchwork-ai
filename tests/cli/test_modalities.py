@@ -544,6 +544,94 @@ def test_submit_text_azure_uses_api_key_and_chat_completions_endpoint(
     assert json.loads(create)["endpoint"] == "/v1/chat/completions"
 
 
+@pytest.mark.parametrize("key_env", [None, "AZURE_API_KEY", "WORK_API_KEY"])
+def test_azure_gateway_sends_only_selected_credentials_when_saving_and_resuming(
+    tmp_path: Path,
+    fake_batch: tuple[str, list[tuple[str, str, dict[str, str], bytes]]],
+    key_env: str | None,
+) -> None:
+    base_url, requests = fake_batch
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f'schema_version = 1\n[profiles.work.providers.azure]\nbase_url = "{base_url}"\n'
+        + (f'api_key_env = "{key_env}"\n' if key_env else "")
+        + '[profiles.work.providers.azure.header_env]\nAuthorization = "GATEWAY_AUTH"\n'
+    )
+    root = ["--config", str(config), "--registry", str(tmp_path / "registry.sqlite3")]
+    env = {"AZURE_API_KEY": "default", "WORK_API_KEY": "selected", "GATEWAY_AUTH": "Bearer test"}
+    flags = ["--base-url", base_url, "--header-env", "Authorization=GATEWAY_AUTH"]
+    if key_env:
+        flags.extend(["--api-key-env", key_env])
+    runner = CliRunner()
+    saved = runner.invoke(
+        cli, [*root, "status", "azure:batch_123", "--save", "--name", "reports", *flags], env=env
+    )
+    assert saved.exit_code == 0, saved.stderr
+    resumed = runner.invoke(cli, [*root, "--profile", "work", "status", "reports"], env=env)
+    assert resumed.exit_code == 0, resumed.stderr
+    assert len(requests) == 2
+    for _, _, headers, _ in requests:
+        assert headers["authorization"] == "Bearer test"
+        assert headers.get("api-key") == (env[key_env] if key_env else None)
+
+
+def test_azure_recovery_replays_a_key_override_with_the_profile_header(
+    tmp_path: Path,
+    fake_batch: tuple[str, list[tuple[str, str, dict[str, str], bytes]]],
+) -> None:
+    base_url, requests = fake_batch
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f'schema_version = 1\n[profiles.work.providers.azure]\nbase_url = "{base_url}"\n'
+        '[profiles.work.providers.azure.header_env]\nAuthorization = "GATEWAY_AUTH"\n'
+    )
+    source = tmp_path / "input.txt"
+    source.write_text("hello\n")
+    # A file as the registry parent forces a local failure after the provider accepts the job.
+    other = tmp_path / "other.toml"
+    other.write_text(
+        'schema_version = 1\ndefault_profile = "other"\n'
+        '[profiles.other.providers.azure.header_env]\nX-Api-Key = "OTHER_KEY"\n'
+    )
+    env = {
+        "WORK_API_KEY": "selected",
+        "GATEWAY_AUTH": "Bearer test",
+        "BATCHWORK_CONFIG": str(other),
+        "OTHER_KEY": "unrelated",
+    }
+    runner = CliRunner()
+    result = runner.invoke(
+        cli,
+        [
+            "--json",
+            "--config",
+            str(config),
+            "--profile",
+            "work",
+            "--registry",
+            str(source / "registry.sqlite3"),
+            "submit",
+            "text",
+            str(source),
+            "--model",
+            "azure/reports",
+            "--api-key-env",
+            "WORK_API_KEY",
+        ],
+        env=env,
+    )
+    assert result.exit_code == 8, result.stderr
+    command = json.loads(result.stderr)["error"]["recovery"]["command"]
+    assert command[:3] == ["batchwork", "status", "azure:batch_123"]
+    resumed = runner.invoke(cli, command[1:], env=env)
+    assert resumed.exit_code == 0, resumed.stderr
+    assert len(requests) == 3
+    for _, _, headers, _ in requests:
+        assert headers["authorization"] == "Bearer test"
+        assert headers["api-key"] == "selected"
+        assert "x-api-key" not in headers
+
+
 def test_azure_responses_preserves_cli_options_and_resource_key_alias(
     tmp_path: Path,
     fake_batch: tuple[str, list[tuple[str, str, dict[str, str], bytes]]],

@@ -713,6 +713,7 @@ def _foundation_envelopes() -> dict[str, Envelope]:
                         "batchwork",
                         "status",
                         "openai:batch_example",
+                        "--no-profile",
                         "--api-key-env",
                         "EXAMPLE_OPENAI_API_KEY",
                     ],

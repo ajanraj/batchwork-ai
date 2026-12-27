@@ -292,6 +292,7 @@ class _PreparedSubmission:
     profile_name: str | None
     spec: ModelSpec
     route: ResolvedRoute
+    route_overridden: bool
 
 
 def active_submission_signal_failure(*, interrupted: bool) -> CliFailure | None:
@@ -374,6 +375,7 @@ def resolve_route_descriptor(
     header: Sequence[str],
     header_env: Sequence[str],
     profile: ProviderConfig | None = None,
+    legacy_route: bool = False,
 ) -> RegistryRoute:
     selected_base_url = (
         base_url
@@ -383,7 +385,7 @@ def resolve_route_descriptor(
         else os.environ.get(BASE_URL_ENV[provider])
     )
     normalized_base_url = _normalized_base_url(selected_base_url)
-    if provider is BatchProvider.AZURE and normalized_base_url is None:
+    if provider is BatchProvider.AZURE and normalized_base_url is None and not legacy_route:
         # Bind the record to the resource used at submission, even if the environment changes.
         try:
             normalized_base_url = resource_endpoint()
@@ -408,12 +410,11 @@ def resolve_route_descriptor(
         header_variables[name] = variable
     selected_key_env = api_key_env or (profile.api_key_env if profile else None)
     if selected_key_env is None:
-        # Unused ambient keys must not change the identity of a header-authenticated job.
-        selected_key_env = (
-            API_KEY_NAMES[provider][0]
-            if provider is BatchProvider.AZURE and has_caller_auth(header_variables)
-            else api_key_variable(provider)
-        )
+        # 0.3.0 always used the primary Azure key, even with an Authorization header.
+        if provider is BatchProvider.AZURE and legacy_route:
+            selected_key_env = API_KEY_NAMES[provider][0]
+        elif provider is not BatchProvider.AZURE or not has_caller_auth(header_variables):
+            selected_key_env = api_key_variable(provider)
     descriptor = {
         "provider": provider.value,
         "base_url": normalized_base_url or "default",
@@ -458,11 +459,11 @@ def resolve_registered_route(provider: BatchProvider, route: RegistryRoute) -> R
     resolved_headers = dict(route.headers)
     for name, variable in route.header_env.items():
         resolved_headers[name] = _environment_value(variable, f'Header "{name}"')
-    api_key = (
-        None
-        if provider is BatchProvider.AZURE and has_caller_auth(resolved_headers)
-        else _environment_value(route.api_key_env, "API key")
-    )
+    api_key = None
+    if route.api_key_env is not None:
+        api_key = _environment_value(route.api_key_env, "API key")
+    elif provider is not BatchProvider.AZURE or not has_caller_auth(resolved_headers):
+        raise ConfigError("The registered route has no credential. Check the saved job's profile.")
     return ResolvedRoute(api_key, base_url, resolved_headers, route)
 
 
@@ -599,7 +600,10 @@ def _prepare_submission(
         header_env=options.header_env,
         profile=profile.providers.get(spec.provider) if profile else None,
     )
-    return _PreparedSubmission(profile_name, spec, route)
+    route_overridden = bool(
+        options.api_key_env or options.base_url or options.header or options.header_env
+    )
+    return _PreparedSubmission(profile_name, spec, route, route_overridden)
 
 
 async def _submit_to_provider(
@@ -676,7 +680,7 @@ def _accepted_submission_error(
                 action="resume_with_direct_reference",
                 command=_direct_recovery_command(
                     provider_reference,
-                    prepared.profile_name,
+                    None if prepared.route_overridden else prepared.profile_name,
                     prepared.route.registry,
                 ),
             ),
@@ -1487,6 +1491,18 @@ async def submit_videos(
     )
 
 
+def recovery_route_args(route: RegistryRoute) -> list[str]:
+    # Replaying a route must not add credentials from a different default profile.
+    args = ["--no-profile"]
+    if route.api_key_env is not None:
+        args.extend(["--api-key-env", route.api_key_env])
+    if route.base_url:
+        args.extend(["--base-url", route.base_url])
+    for name, variable in sorted(route.header_env.items()):
+        args.extend(["--header-env", f"{name}={variable}"])
+    return args
+
+
 def _direct_recovery_command(
     provider_reference: str,
     profile: str | None,
@@ -1497,11 +1513,7 @@ def _direct_recovery_command(
         command.extend(["--profile", profile])
     command.extend(["status", provider_reference])
     if not profile:
-        command.extend(["--api-key-env", route.api_key_env])
-        if route.base_url:
-            command.extend(["--base-url", route.base_url])
-        for name, variable in sorted(route.header_env.items()):
-            command.extend(["--header-env", f"{name}={variable}"])
+        command.extend(recovery_route_args(route))
     return command
 
 

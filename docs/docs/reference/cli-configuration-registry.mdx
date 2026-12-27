@@ -100,3 +100,7 @@ To inspect the schema and integrity without migrating, run `batchwork --json reg
 If your registry is unavailable, pass `provider:provider-job-id` with the original connection options. A direct command skips the local registry unless you add `--save`. Use `--save --name NAME` to save the job and give it a name in one operation.
 
 If an explicit profile conflicts with a saved job, use the direct provider reference and save a separate record. If the provider accepts a submission but the registry write fails, machine output gives you the direct reference before the error. Keep that reference and resume the job. Submitting again could create a duplicate.
+
+When you override a profile’s connection settings, the recovery command includes the configured URL and environment variable names. It adds `--no-profile` so another profile can’t supply extra credentials. It leaves out literal header values. If your gateway needs a header you passed with `--header`, add it back before running the command.
+
+You can also pass `--no-profile` to `status`, `wait`, `results` or `cancel` with a direct job reference. This skips `BATCHWORK_PROFILE` and `default_profile`. The usual provider environment variables still apply. A saved job already uses its recorded settings.
