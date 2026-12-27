@@ -56,6 +56,8 @@ batchwork status BW_RECORD_ID
 batchwork results BW_RECORD_ID
 ```
 
+In the terminal, `status` and `wait` show token counts when the provider reports them. `results` sums usage across successful requests. Use `batchwork --human list` to see saved counts offline.
+
 Agent and automation quick start:
 
 ```bash

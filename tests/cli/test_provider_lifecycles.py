@@ -147,7 +147,10 @@ def _anthropic_results() -> bytes:
                 "custom_id": "request-0",
                 "result": {
                     "type": "succeeded",
-                    "message": {"content": [{"type": "text", "text": "hello"}]},
+                    "message": {
+                        "content": [{"type": "text", "text": "hello"}],
+                        "usage": {"input_tokens": 10, "output_tokens": 4},
+                    },
                 },
             }
         )
@@ -194,7 +197,14 @@ def _google_snapshot(
                                     ]
                                 }
                                 if image
-                                else {"candidates": [{"content": {"parts": [{"text": "hello"}]}}]}
+                                else {
+                                    "candidates": [{"content": {"parts": [{"text": "hello"}]}}],
+                                    "usageMetadata": {
+                                        "promptTokenCount": 10,
+                                        "candidatesTokenCount": 4,
+                                        "totalTokenCount": 17,
+                                    },
+                                }
                             ),
                         }
                     ]
@@ -458,7 +468,14 @@ def test_installed_text_lifecycle_for_each_provider(
 
         results = _run(tmp_path, "results", *direct)
         assert results.returncode == 0, results.stderr
-        assert json.loads(results.stdout)["results"][0]["text"] == "hello"
+        item = json.loads(results.stdout)["results"][0]
+        assert item["text"] == "hello"
+        if case.provider in {"anthropic", "google"}:
+            assert item["usage"] == {
+                "input_tokens": 10,
+                "output_tokens": 4,
+                "total_tokens": 17 if case.provider == "google" else 14,
+            }
 
         handler.requests = []
         handler.cancel_pending = True

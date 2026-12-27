@@ -15,7 +15,6 @@ from batchwork.types import (
     BatchProvider,
     BatchResult,
     BatchSnapshot,
-    BatchUsage,
     ProviderCredentials,
 )
 
@@ -27,6 +26,7 @@ from .shared import (
     encode_json,
     max_upload_bytes,
     merge_headers,
+    normalize_usage,
     number_array,
     request_json,
 )
@@ -284,19 +284,6 @@ class GoogleAdapter:
                             images.append(BatchImage(data=image_data, media_type=media_type))
         raw_usage = response.get("usageMetadata")
         usage = raw_usage if is_string_mapping(raw_usage) else {}
-        input_tokens = usage.get("promptTokenCount")
-        output_tokens = usage.get("candidatesTokenCount")
-        total_tokens = usage.get("totalTokenCount")
-        normalized_usage = None
-        if any(isinstance(value, int) for value in (input_tokens, output_tokens, total_tokens)):
-            normalized_usage = BatchUsage(
-                input_tokens=input_tokens if isinstance(input_tokens, int) else None,
-                output_tokens=output_tokens if isinstance(output_tokens, int) else None,
-                total_tokens=total_tokens
-                if isinstance(total_tokens, int)
-                else (input_tokens if isinstance(input_tokens, int) else 0)
-                + (output_tokens if isinstance(output_tokens, int) else 0),
-            )
         return BatchResult.model_validate(
             {
                 "custom_id": custom_id,
@@ -305,7 +292,11 @@ class GoogleAdapter:
                 "text": "".join(text_parts) or None,
                 "embedding": embedding,
                 "images": images or None,
-                "usage": normalized_usage,
+                "usage": normalize_usage(
+                    usage.get("promptTokenCount"),
+                    usage.get("candidatesTokenCount"),
+                    usage.get("totalTokenCount"),
+                ),
             }
         )
 

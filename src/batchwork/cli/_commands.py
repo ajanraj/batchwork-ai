@@ -8,6 +8,7 @@ import re
 import sqlite3
 import sys
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NoReturn, TypeVar
@@ -929,14 +930,7 @@ def _run_submission(
             restart_after_result=materializer is None,
         )
         if mode is OutputMode.HUMAN and materializer is not None:
-            collected = LifecycleResult(
-                collected.resolved,
-                collected.snapshot,
-                human_results,
-                collected.item_failed,
-                collected.item_successes,
-                collected.item_failures,
-            )
+            collected = replace(collected, results=human_results)
         return waited, collected
 
     try:
@@ -1002,6 +996,7 @@ def _run_submission(
                 collected,
                 mode,
                 materialization=materializer.summary() if materializer is not None else None,
+                show_usage=waited.batch_usage is None,
                 color=color,
             ),
             nl=False,
@@ -2139,14 +2134,7 @@ def results(
             spool.close()
     elif mode is not OutputMode.JSONL:
         if materializer is not None:
-            result = LifecycleResult(
-                result.resolved,
-                result.snapshot,
-                human_results,
-                result.item_failed,
-                result.item_successes,
-                result.item_failures,
-            )
+            result = replace(result, results=human_results)
         color = terminal_color(root, mode, sys.stdout)
         click.echo(
             render_results(

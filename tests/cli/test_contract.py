@@ -139,8 +139,11 @@ def test_machine_contract_serializes_utc_timestamps_with_z() -> None:
 def test_foundation_fixtures_cover_new_modalities_and_azure() -> None:
     documents = fixture_documents()
 
+    azure_job = json.loads(documents["job_azure.json"])["job"]
+    assert azure_job["provider"] == "azure"
+    assert azure_job["modality"] == "text"
     video_job = json.loads(documents["job_videos.json"])["job"]
-    assert video_job["provider"] == "azure"
+    assert video_job["provider"] == "xai"
     assert video_job["modality"] == "videos"
     assert "moderation" in json.loads(documents["result_moderation.json"])["result"]
     transcription = json.loads(documents["result_transcription.json"])["result"]

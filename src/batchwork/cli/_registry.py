@@ -15,11 +15,13 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
+from batchwork.providers.shared import usage_from_body
 from batchwork.types import (
     BatchProvider,
     BatchRequestCounts,
     BatchSnapshot,
     BatchStatus,
+    BatchUsage,
     is_terminal_status,
 )
 
@@ -34,8 +36,13 @@ _TERMINAL_STATUS_PLACEHOLDERS = ", ".join("?" for _ in _TERMINAL_STATUS_VALUES)
 _PROVIDER_CONSTRAINT_VALUES = ", ".join(repr(provider.value) for provider in BatchProvider)
 _MODALITY_CONSTRAINT_VALUES = ", ".join(repr(modality) for modality in MODALITIES)
 _STATUS_CONSTRAINT_VALUES = ", ".join(repr(status.value) for status in BatchStatus)
-CURRENT_SCHEMA_VERSION = 3
+CURRENT_SCHEMA_VERSION = 4
 BUSY_TIMEOUT_MILLISECONDS = 5_000
+_TOKEN_COLUMNS = ("input_tokens", "output_tokens", "total_tokens")
+_TOKEN_DEFINITIONS = ",\n    ".join(
+    f"{name} INTEGER CHECK ({name} IS NULL OR (typeof({name}) = 'integer' AND {name} >= 0))"
+    for name in _TOKEN_COLUMNS
+)
 
 SCHEMA = f"""
 CREATE TABLE jobs (
@@ -91,29 +98,24 @@ CREATE TABLE jobs (
     expires_at TEXT,
     terminal_at TEXT,
     last_refreshed_at TEXT,
+    {_TOKEN_DEFINITIONS},
     UNIQUE (provider, provider_job_id, routing_fingerprint),
     CHECK (request_completed + request_failed <= request_total)
 )
 """
 
-# The jobs column set is identical across schema v1-v3; only the constraints changed.
-_JOB_COLUMNS = """
+# Versions 1-3 share these columns after adding any missing v1 timestamps.
+_LEGACY_COLUMNS = """
 record_id, name, provider, provider_job_id, provider_reference,
 routing_fingerprint, api_key_env, base_url, headers_json, header_env_json,
 modality, model, profile, status, request_total, request_completed,
 request_failed, registered_at, provider_created_at, completed_at, expires_at,
 terminal_at, last_refreshed_at
-"""
-
-_INSERT_JOB = """
-INSERT INTO jobs (
-    record_id, name, provider, provider_job_id, provider_reference,
-    routing_fingerprint, api_key_env, base_url, headers_json, header_env_json,
-    modality, model, profile, status, request_total, request_completed,
-    request_failed, registered_at, provider_created_at, completed_at, expires_at,
-    terminal_at, last_refreshed_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-"""
+""".strip()
+_JOB_COLUMNS = (*map(str.strip, _LEGACY_COLUMNS.split(",")), *_TOKEN_COLUMNS)
+_INSERT_JOB = (
+    f"INSERT INTO jobs ({', '.join(_JOB_COLUMNS)}) VALUES ({', '.join('?' for _ in _JOB_COLUMNS)})"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +131,7 @@ class RegistryRoute:
 class RegistryJob:
     job: Job
     route: RegistryRoute
+    usage: BatchUsage | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,48 +272,37 @@ def _migration_backup(path: Path, version: int) -> Path:
     return backup
 
 
-def _migrate_v1_to_v2(path: Path, connection: sqlite3.Connection) -> None:
-    connection.execute("BEGIN IMMEDIATE")
-    try:
-        version = _user_version(connection)
-        if version == 2:
-            connection.commit()
-            return
-        if version != 1:
-            raise RegistrySchemaError(f"registry changed to schema {version} during migration")
-        existing_columns = {row[1] for row in connection.execute("PRAGMA table_info(jobs)")}
-        for name in ("completed_at", "expires_at", "terminal_at", "last_refreshed_at"):
-            if name not in existing_columns:
-                connection.execute(f"ALTER TABLE jobs ADD COLUMN {name} TEXT")
-        connection.execute("ALTER TABLE jobs RENAME TO jobs_v1")
-        connection.execute(SCHEMA)
-        connection.execute(f"INSERT INTO jobs ({_JOB_COLUMNS}) SELECT {_JOB_COLUMNS} FROM jobs_v1")
-        connection.execute("DROP TABLE jobs_v1")
-        connection.execute("PRAGMA user_version = 2")
-    except BaseException:
-        connection.rollback()
-        raise
-    connection.commit()
-
-
-def _migrate_v2_to_v3(path: Path, connection: sqlite3.Connection) -> None:
+def _migrate(path: Path, connection: sqlite3.Connection) -> None:
     connection.execute("BEGIN IMMEDIATE")
     try:
         version = _user_version(connection)
         if version == CURRENT_SCHEMA_VERSION:
             connection.commit()
             return
-        if version != 2:
+        if version not in {1, 2, 3}:
             raise RegistrySchemaError(f"registry changed to schema {version} during migration")
-        connection.execute("ALTER TABLE jobs RENAME TO jobs_v2")
+        _migration_backup(path, version)
+        if version == 1:
+            existing_columns = {row[1] for row in connection.execute("PRAGMA table_info(jobs)")}
+            for name in ("completed_at", "expires_at", "terminal_at", "last_refreshed_at"):
+                if name not in existing_columns:
+                    connection.execute(f"ALTER TABLE jobs ADD COLUMN {name} TEXT")
+        connection.execute("ALTER TABLE jobs RENAME TO jobs_legacy")
         connection.execute(SCHEMA)
-        connection.execute(f"INSERT INTO jobs ({_JOB_COLUMNS}) SELECT {_JOB_COLUMNS} FROM jobs_v2")
-        connection.execute("DROP TABLE jobs_v2")
+        connection.execute(
+            f"INSERT INTO jobs ({_LEGACY_COLUMNS}) SELECT {_LEGACY_COLUMNS} FROM jobs_legacy"
+        )
+        connection.execute("DROP TABLE jobs_legacy")
         connection.execute(f"PRAGMA user_version = {CURRENT_SCHEMA_VERSION}")
     except BaseException:
         connection.rollback()
         raise
     connection.commit()
+
+
+def _has_job_columns(connection: sqlite3.Connection) -> bool:
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(jobs)")}
+    return columns.issuperset(_JOB_COLUMNS)
 
 
 def _initialize(connection: sqlite3.Connection) -> None:
@@ -359,13 +351,12 @@ def _open_registry_unlocked(path: Path, *, create: bool) -> Iterator[sqlite3.Con
             if has_jobs is not None:
                 raise RegistrySchemaError("unversioned registry schema is unsupported")
             _initialize(connection)
-        elif version in {1, 2}:
-            _migration_backup(path, version)
-            if version == 1:
-                _migrate_v1_to_v2(path, connection)
-            _migrate_v2_to_v3(path, connection)
         elif has_jobs is None:
             raise RegistrySchemaError("registry jobs table is missing")
+        elif version < CURRENT_SCHEMA_VERSION:
+            _migrate(path, connection)
+        elif not _has_job_columns(connection):
+            raise RegistrySchemaError("registry jobs table is missing required columns")
         _enable_wal(connection)
         if os.name == "posix":
             path.chmod(0o600)
@@ -386,6 +377,16 @@ def _open_registry(path: Path, *, create: bool) -> Iterator[sqlite3.Connection]:
     with _process_lock(path, exclusive=False):
         with _open_registry_unlocked(path, create=create) as connection:
             yield connection
+
+
+def _token_values(usage: BatchUsage | None) -> tuple[int | None, int | None, int | None]:
+    if usage is None:
+        return None, None, None
+    counts = usage.input_tokens, usage.output_tokens, usage.total_tokens
+    # SQLite INTEGER is signed 64-bit. Never fail a job refresh on optional metadata.
+    if any(count is not None and count > 2**63 - 1 for count in counts):
+        return None, None, None
+    return counts
 
 
 def _job_values(
@@ -424,6 +425,9 @@ def _job_values(
         snapshot.expires_at.isoformat() if snapshot.expires_at else None,
         registered_at.isoformat() if is_terminal_status(snapshot.status) else None,
         registered_at.isoformat(),
+        *_token_values(
+            usage_from_body(snapshot.raw) if is_terminal_status(snapshot.status) else None
+        ),
     )
 
 
@@ -512,38 +516,7 @@ def adopt_job(
                     )
                 except sqlite3.IntegrityError as error:
                     _raise_name_conflict(connection, name, error)
-            counts = snapshot.request_counts
-            connection.execute(
-                f"""
-                UPDATE jobs SET profile = COALESCE(?, profile),
-                    modality = COALESCE(modality, ?), status = ?,
-                    request_total = ?, request_completed = ?, request_failed = ?,
-                    provider_created_at = COALESCE(provider_created_at, ?),
-                    completed_at = ?, expires_at = ?,
-                    terminal_at = COALESCE(terminal_at, ?), last_refreshed_at = ?
-                WHERE record_id = ?
-                    AND (
-                        status NOT IN ({_TERMINAL_STATUS_PLACEHOLDERS})
-                        OR ?
-                    )
-                """,
-                (
-                    profile,
-                    modality,
-                    snapshot.status.value,
-                    counts.total,
-                    counts.completed,
-                    counts.failed,
-                    snapshot.created_at.isoformat() if snapshot.created_at else None,
-                    snapshot.completed_at.isoformat() if snapshot.completed_at else None,
-                    snapshot.expires_at.isoformat() if snapshot.expires_at else None,
-                    registered_at.isoformat() if is_terminal_status(snapshot.status) else None,
-                    registered_at.isoformat(),
-                    row["record_id"],
-                    *_TERMINAL_STATUS_VALUES,
-                    is_terminal_status(snapshot.status),
-                ),
-            )
+            _refresh_job(connection, row["record_id"], snapshot, registered_at, profile, modality)
             row = connection.execute(
                 "SELECT * FROM jobs WHERE record_id = ?", (row["record_id"],)
             ).fetchone()
@@ -608,7 +581,14 @@ def _registry_job(row: sqlite3.Row) -> RegistryJob:
         headers=json.loads(row["headers_json"]),
         header_env=json.loads(row["header_env_json"]),
     )
-    return RegistryJob(job, route)
+    usage = None
+    if any(row[name] is not None for name in _TOKEN_COLUMNS):
+        usage = BatchUsage(
+            input_tokens=row["input_tokens"],
+            output_tokens=row["output_tokens"],
+            total_tokens=row["total_tokens"],
+        )
+    return RegistryJob(job, route, usage)
 
 
 def get_job(path: Path, selector: str) -> RegistryJob | None:
@@ -628,35 +608,62 @@ def update_job(
     *,
     profile: str | None = None,
 ) -> None:
+    with _open_registry(path, create=False) as connection:
+        _refresh_job(connection, record_id, snapshot, refreshed_at, profile)
+
+
+def _refresh_job(
+    connection: sqlite3.Connection,
+    record_id: str,
+    snapshot: BatchSnapshot,
+    refreshed_at: datetime,
+    profile: str | None,
+    modality: Modality | None = None,
+) -> None:
     terminal = is_terminal_status(snapshot.status)
     counts = snapshot.request_counts
+    connection.execute(
+        f"""
+        UPDATE jobs SET profile = COALESCE(?, profile), modality = COALESCE(modality, ?),
+            status = ?, request_total = ?, request_completed = ?, request_failed = ?,
+            provider_created_at = COALESCE(provider_created_at, ?),
+            completed_at = ?, expires_at = ?,
+            terminal_at = COALESCE(terminal_at, ?), last_refreshed_at = ?,
+            input_tokens = COALESCE(?, input_tokens),
+            output_tokens = COALESCE(?, output_tokens),
+            total_tokens = COALESCE(?, total_tokens)
+        WHERE record_id = ? AND (status NOT IN ({_TERMINAL_STATUS_PLACEHOLDERS}) OR ?)
+        """,
+        (
+            profile,
+            modality,
+            snapshot.status.value,
+            counts.total,
+            counts.completed,
+            counts.failed,
+            snapshot.created_at.isoformat() if snapshot.created_at else None,
+            snapshot.completed_at.isoformat() if snapshot.completed_at else None,
+            snapshot.expires_at.isoformat() if snapshot.expires_at else None,
+            refreshed_at.isoformat() if terminal else None,
+            refreshed_at.isoformat(),
+            *_token_values(usage_from_body(snapshot.raw) if terminal else None),
+            record_id,
+            *_TERMINAL_STATUS_VALUES,
+            terminal,
+        ),
+    )
+
+
+def cache_result_usage(path: Path, record_id: str, usage: BatchUsage) -> None:
+    """Fill missing usage without overwriting a concurrent provider refresh."""
     with _open_registry(path, create=False) as connection:
         connection.execute(
-            f"""
-            UPDATE jobs SET profile = COALESCE(?, profile), status = ?,
-                request_total = ?, request_completed = ?,
-                request_failed = ?, completed_at = ?, expires_at = ?,
-                terminal_at = COALESCE(terminal_at, ?), last_refreshed_at = ?
+            """
+            UPDATE jobs SET input_tokens = ?, output_tokens = ?, total_tokens = ?
             WHERE record_id = ?
-                AND (
-                    status NOT IN ({_TERMINAL_STATUS_PLACEHOLDERS})
-                    OR ?
-                )
+                AND input_tokens IS NULL AND output_tokens IS NULL AND total_tokens IS NULL
             """,
-            (
-                profile,
-                snapshot.status.value,
-                counts.total,
-                counts.completed,
-                counts.failed,
-                snapshot.completed_at.isoformat() if snapshot.completed_at else None,
-                snapshot.expires_at.isoformat() if snapshot.expires_at else None,
-                refreshed_at.isoformat() if terminal else None,
-                refreshed_at.isoformat(),
-                record_id,
-                *_TERMINAL_STATUS_VALUES,
-                terminal,
-            ),
+            (*_token_values(usage), record_id),
         )
 
 
@@ -741,7 +748,10 @@ def _check_registry_unlocked(path: Path) -> RegistryCheckResult:
         ).fetchone()
         if version == 0 and has_jobs is not None:
             return RegistryCheckResult(False, version, "unsupported_schema")
-        if version > 0 and has_jobs is None:
+        if version > 0 and (
+            has_jobs is None
+            or (version == CURRENT_SCHEMA_VERSION and not _has_job_columns(connection))
+        ):
             return RegistryCheckResult(False, version, "schema_missing")
     return RegistryCheckResult(True, version, integrity)
 

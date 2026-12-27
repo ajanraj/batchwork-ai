@@ -560,6 +560,8 @@ def schema_document() -> str:
 
 
 def _foundation_envelopes() -> dict[str, Envelope]:
+    from ._registry import CURRENT_SCHEMA_VERSION
+
     timestamp = datetime(2026, 7, 19, 12, tzinfo=UTC)
     fingerprint = "1" * 64
     record_id = "bw_0123456789abcdef0123456789abcdef"
@@ -611,15 +613,25 @@ def _foundation_envelopes() -> dict[str, Envelope]:
         output_dir="/home/example/output",
         images=[image_entry],
     )
+    azure_job = Job(
+        provider=BatchProvider.AZURE,
+        provider_job_id="batch_azure_text",
+        provider_reference="azure:batch_azure_text",
+        routing_fingerprint="4" * 64,
+        modality="text",
+        model="azure/my-deployment",
+        status=BatchStatus.COMPLETED,
+        request_counts=counts,
+    )
     video_job = Job(
         record_id="bw_aaaabbbbccccddddeeeeffff00001111",
         name="example-videos",
-        provider=BatchProvider.AZURE,
-        provider_job_id="batch_azure_videos",
-        provider_reference="azure:batch_azure_videos",
+        provider=BatchProvider.XAI,
+        provider_job_id="batch_xai_videos",
+        provider_reference="xai:batch_xai_videos",
         routing_fingerprint="3" * 64,
         modality="videos",
-        model="azure/sora-2",
+        model="xai/grok-imagine-video",
         status=BatchStatus.COMPLETED,
         request_counts=counts,
         registered_at=timestamp,
@@ -650,6 +662,7 @@ def _foundation_envelopes() -> dict[str, Envelope]:
     )
     return {
         "job.json": JobEnvelope(job=job),
+        "job_azure.json": JobEnvelope(job=azure_job),
         "job_videos.json": JobEnvelope(job=video_job),
         "result_moderation.json": ResultEnvelope(job=record_id, result=moderation_result),
         "result_transcription.json": ResultEnvelope(job=record_id, result=transcription_result),
@@ -734,7 +747,7 @@ def _foundation_envelopes() -> dict[str, Envelope]:
         "registry_check.json": RegistryCheckEnvelope(
             path="/home/example/.local/share/batchwork/registry.sqlite3",
             ok=True,
-            user_version=1,
+            user_version=CURRENT_SCHEMA_VERSION,
             integrity="ok",
         ),
         "registry_prune_plan.json": RegistryPrunePlanEnvelope(

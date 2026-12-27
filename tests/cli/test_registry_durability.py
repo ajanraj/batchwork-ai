@@ -116,6 +116,10 @@ def test_new_registry_uses_wal_current_version_and_database_constraints(tmp_path
                 "UPDATE jobs SET routing_fingerprint = ?, request_total = -1",
                 ("not-a-fingerprint",),
             )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute("UPDATE jobs SET input_tokens = -1")
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute("UPDATE jobs SET total_tokens = 'unknown'")
 
 
 def test_v1_migration_creates_consistent_backup_then_commits_transactionally(
@@ -153,12 +157,8 @@ def test_failed_migration_rolls_back_original_and_retains_backup(tmp_path: Path)
     with sqlite3.connect(registry) as connection:
         assert connection.execute("PRAGMA user_version").fetchone() == (1,)
         assert connection.execute("SELECT request_total FROM jobs").fetchone() == (-1,)
-        assert (
-            connection.execute(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'jobs_v1'"
-            ).fetchone()
-            is None
-        )
+        tables = connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        assert tables.fetchall() == [("jobs",)]
     assert len(list(tmp_path.glob("registry.sqlite3.migration-v1-*.sqlite3"))) == 1
 
 
@@ -428,28 +428,44 @@ def _insert_v2_row(connection: sqlite3.Connection) -> None:
     )
 
 
-def test_v2_migration_preserves_rows_and_creates_backup(tmp_path: Path) -> None:
+@pytest.mark.parametrize("version", [2, 3])
+def test_migration_preserves_rows_and_creates_backup(tmp_path: Path, version: int) -> None:
     registry = tmp_path / "registry.sqlite3"
     with sqlite3.connect(registry) as connection:
+        # v2 and v3 have the same columns. v3 widened provider and modality constraints.
         connection.execute(V2_SCHEMA)
         _insert_v2_row(connection)
-        connection.execute("PRAGMA user_version = 2")
+        connection.execute(f"PRAGMA user_version = {version}")
 
+    assert check_registry(registry).user_version == version
     migrated = get_job(registry, "legacy-v2")
 
     assert migrated is not None
     assert migrated.job.name == "legacy-v2"
+    assert migrated.usage is None
+    assert check_registry(registry).ok
     with sqlite3.connect(registry) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (CURRENT_SCHEMA_VERSION,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (4,)
         assert connection.execute("SELECT name FROM jobs").fetchone() == ("legacy-v2",)
-    backups = list(tmp_path.glob("registry.sqlite3.migration-v2-*.sqlite3"))
+    backups = list(tmp_path.glob(f"registry.sqlite3.migration-v{version}-*.sqlite3"))
     assert len(backups) == 1
     with sqlite3.connect(backups[0]) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (2,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (version,)
         assert connection.execute("SELECT name FROM jobs").fetchone() == ("legacy-v2",)
 
 
-def test_v3_constraints_accept_azure_and_new_modalities(tmp_path: Path) -> None:
+def test_registry_check_rejects_v4_missing_token_columns(tmp_path: Path) -> None:
+    registry = tmp_path / "registry.sqlite3"
+    with sqlite3.connect(registry) as connection:
+        connection.execute(V2_SCHEMA)
+        connection.execute("PRAGMA user_version = 4")
+
+    report = check_registry(registry)
+
+    assert (report.ok, report.integrity) == (False, "schema_missing")
+
+
+def test_registry_accepts_azure_and_new_modalities(tmp_path: Path) -> None:
     registry = tmp_path / "registry.sqlite3"
     insert_job(
         registry,

@@ -373,6 +373,25 @@ def test_openai_result_normalizes_image_data_and_usage() -> None:
     }
 
 
+def test_invalid_usage_does_not_hide_results_or_invent_token_counts() -> None:
+    result = normalize_openai_result(
+        {
+            "custom_id": "text",
+            "response": {
+                "status_code": 200,
+                "body": {
+                    "choices": [{"text": "hello"}],
+                    "usage": {"input_tokens": 7, "output_tokens": -1, "total_tokens": True},
+                },
+            },
+        }
+    )
+
+    assert result.text == "hello"
+    assert result.usage is not None
+    assert result.usage.model_dump(exclude_none=True) == {"input_tokens": 7}
+
+
 def test_openai_result_unwraps_nested_error_and_rejects_malformed_embedding() -> None:
     result = normalize_openai_result(
         {

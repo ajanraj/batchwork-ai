@@ -484,23 +484,40 @@ def moderation_from_body(value: object) -> BatchModeration | None:
     return BatchModeration(flagged=flagged, categories=categories, category_scores=category_scores)
 
 
+def _token_count(value: object) -> int | None:
+    # Optional usage metadata must not invalidate an otherwise usable response.
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+
+def normalize_usage(
+    input_count: object, output_count: object, total_count: object = None
+) -> BatchUsage | None:
+    input_tokens = _token_count(input_count)
+    output_tokens = _token_count(output_count)
+    total_tokens = _token_count(total_count)
+    if input_tokens is None and output_tokens is None and total_tokens is None:
+        return None
+    if total_tokens is None and input_tokens is not None and output_tokens is not None:
+        total_tokens = input_tokens + output_tokens
+    return BatchUsage(
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        total_tokens=total_tokens,
+    )
+
+
 def usage_from_body(value: object) -> BatchUsage | None:
-    if not is_string_mapping(value) or not is_string_mapping(value.get("usage")):
+    if not is_string_mapping(value):
         return None
     usage = value.get("usage")
     if not is_string_mapping(usage):
         return None
-    input_tokens = _number(usage.get("prompt_tokens", usage.get("input_tokens")))
-    output_tokens = _number(usage.get("completion_tokens", usage.get("output_tokens")))
-    total_tokens = _number(usage.get("total_tokens"))
-    if input_tokens is None and output_tokens is None and total_tokens is None:
-        return None
-    return BatchUsage(
-        input_tokens=int(input_tokens) if input_tokens is not None else None,
-        output_tokens=int(output_tokens) if output_tokens is not None else None,
-        total_tokens=int(total_tokens)
-        if total_tokens is not None
-        else int(input_tokens or 0) + int(output_tokens or 0),
+    return normalize_usage(
+        usage.get("prompt_tokens", usage.get("input_tokens")),
+        usage.get("completion_tokens", usage.get("output_tokens")),
+        usage.get("total_tokens"),
     )
 
 

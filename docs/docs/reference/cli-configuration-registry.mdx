@@ -82,9 +82,11 @@ The registry stores only:
 - provider job ID and normalized provider reference;
 - immutable routing fingerprint and non-secret route descriptor;
 - optional modality, model, and profile label;
-- normalized state, request counts, and timestamps.
+- normalized state, request counts, timestamps, and optional input, output, and total token counts.
 
 It never stores prompts, request bodies, media, results, raw provider payloads, secret values, input paths, or complete argv. `list` reads cached local rows and never scans provider accounts.
+
+For a registered job, a terminal status refresh records the provider's batch usage when available. Otherwise, `results` or `run` can fill in counts after a complete download if every successful request reported usage. This works in all output modes. Repeating a download never adds the same tokens twice. A later refresh without usage leaves saved counts intact.
 
 Registry uniqueness is provider, provider job ID, and routing fingerprint. The same provider job ID may be recorded separately for distinct gateways/accounts. Aliases are case-sensitive and globally unique; immutable generated IDs remain canonical machine selectors.
 
@@ -94,9 +96,9 @@ Registry uniqueness is provider, provider job ID, and routing fingerprint. The s
 
 ## Migration and backup
 
-SQLite uses `user_version`, WAL, a bounded busy timeout, short transactions, and constraints. The current schema version is 3; v1 and v2 registries migrate forward automatically. Supported forward migrations run transactionally only after creating a consistent backup. Newer unsupported schemas and integrity/open failures fail closed. Provider network I/O never occurs while holding a registry write transaction.
+SQLite uses `user_version`, WAL, a bounded busy timeout, short transactions, and constraints. The current registry schema is version 4. On first use, Batchwork backs up a v1, v2, or v3 registry alongside the database and migrates it in one transaction. Older jobs start with unknown token counts. Newer unsupported schemas and integrity or open failures stop the operation. Provider network I/O never occurs while holding a registry write transaction.
 
-Run `batchwork --json registry check` to inspect schema and integrity. Recovery reset requires `registry reset --backup`; Batchwork preserves the database and WAL/SHM sidecars as one recovery set before creating a fresh registry. If preservation fails, no reset occurs.
+Run `batchwork --json registry check` to inspect schema and integrity without migrating. Recovery reset requires `registry reset --backup`. Batchwork preserves the database and WAL/SHM sidecars as one recovery set before creating a fresh registry. If preservation fails, no reset occurs.
 
 ## Direct-reference recovery
 

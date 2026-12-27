@@ -121,6 +121,19 @@ Human output keeps selectors copyable and suppresses vectors, inline image data,
 
 Machine output uses schema version 1, snake_case keys, UTC timestamps, finite JSON numbers, and lossless provider-owned nested JSON. See [CLI machine schema](/docs/reference/cli-machine-schema) for the generated schema and a credential-free example of every envelope/error.
 
+### Token usage
+
+In human output, `status` and `wait` show batch usage when the provider reports it. For example, a completed job might show the following counts.
+
+```text
+  Requests      2 total · 2 completed · 0 failed
+  Tokens        1,200 input · 340 output · 1,540 total
+```
+
+`results` adds up the counts on successful results. A `(partial)` label means some successful requests lack usage. If no individual result reports usage, the CLI shows the provider's batch counts when available. `run` shows one summary, preferring the batch counts. A provider's total can include tokens outside the input and output breakdown.
+
+Use `batchwork --human list` to see saved counts without contacting a provider. A dash means the count is unknown. To populate a registered job's counts, refresh it with `status` or collect it with `results`. For scripts, keep using the optional `usage` on each result in JSON or JSONL.
+
 ## Exits
 
 Stable process categories are: 0 success, 1 internal, 2 usage/input/preflight, 3 configuration/credentials, 4 provider rejection, 5 provider availability/protocol, 6 unsuccessful job/item state, 7 local wait timeout, 8 local state/output, 130 interruption, and 143 termination. See [CLI machine errors](/docs/guides/cli-exits) for every symbolic code.

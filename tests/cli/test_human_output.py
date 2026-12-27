@@ -25,6 +25,7 @@ from batchwork.types import (
     BatchResultStatus,
     BatchSnapshot,
     BatchStatus,
+    BatchUsage,
 )
 
 _FINGERPRINT = "a" * 64
@@ -244,6 +245,28 @@ def test_human_registry_table_shows_submitted_and_completed_times() -> None:
 
     pending = human_table([RegistryJob(job=_job(), route=route)], width=24)
     assert "Completed  -" in pending
+
+
+def test_human_registry_distinguishes_zero_from_missing_tokens() -> None:
+    route = RegistryRoute(_FINGERPRINT, "TEST_API_KEY", None, {}, {})
+    known = RegistryJob(_job(), route, BatchUsage(input_tokens=1200, total_tokens=1200))
+    zero = RegistryJob(_job(name="empty"), route, BatchUsage(total_tokens=0))
+    missing = RegistryJob(_job(name="pending"), route)
+    records = [known, zero, missing]
+
+    wide = human_table(records, width=180)
+    assert "TOKENS (IN/OUT/TOTAL)" in wide
+    assert "1,200/-/1,200" in wide and "-/-/0" in wide
+    narrow = human_table(records, width=60)
+    assert "Tokens     1,200 input · 1,200 total" in narrow
+    assert "Tokens     0 total" in narrow
+    assert "Tokens     -\n" in narrow
+    assert "Tokens" not in human_table([missing], width=60)
+
+    unnamed = RegistryJob(_job(name=None), route, BatchUsage(total_tokens=123_456_789))
+    fitted = human_table([known, unnamed], width=144)
+    assert _RECORD_ID in fitted and "123,456,789 total" in fitted
+    assert all(len(line) <= 144 for line in fitted.splitlines())
 
 
 def _root(*, quiet: bool = False, progress: bool = False, color: bool | None = None) -> RootOptions:

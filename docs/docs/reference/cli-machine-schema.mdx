@@ -44,6 +44,32 @@ Credential-free fixture: `tests/fixtures/cli-v1/job.json`.
 
 ### `job`
 
+Credential-free fixture: `tests/fixtures/cli-v1/job_azure.json`.
+
+{/* prettier-ignore */}
+```json
+{
+  "schema_version": 1,
+  "type": "job",
+  "job": {
+    "provider": "azure",
+    "provider_job_id": "batch_azure_text",
+    "provider_reference": "azure:batch_azure_text",
+    "routing_fingerprint": "4444444444444444444444444444444444444444444444444444444444444444",
+    "modality": "text",
+    "model": "azure/my-deployment",
+    "status": "completed",
+    "request_counts": {
+      "total": 2,
+      "completed": 2,
+      "failed": 0
+    }
+  }
+}
+```
+
+### `job`
+
 Credential-free fixture: `tests/fixtures/cli-v1/job_videos.json`.
 
 {/* prettier-ignore */}
@@ -54,12 +80,12 @@ Credential-free fixture: `tests/fixtures/cli-v1/job_videos.json`.
   "job": {
     "record_id": "bw_aaaabbbbccccddddeeeeffff00001111",
     "name": "example-videos",
-    "provider": "azure",
-    "provider_job_id": "batch_azure_videos",
-    "provider_reference": "azure:batch_azure_videos",
+    "provider": "xai",
+    "provider_job_id": "batch_xai_videos",
+    "provider_reference": "xai:batch_xai_videos",
     "routing_fingerprint": "3333333333333333333333333333333333333333333333333333333333333333",
     "modality": "videos",
-    "model": "azure/sora-2",
+    "model": "xai/grok-imagine-video",
     "status": "completed",
     "request_counts": {
       "total": 2,
@@ -453,7 +479,7 @@ Credential-free fixture: `tests/fixtures/cli-v1/registry_check.json`.
   "type": "registry_check",
   "path": "/home/example/.local/share/batchwork/registry.sqlite3",
   "ok": true,
-  "user_version": 1,
+  "user_version": 4,
   "integrity": "ok"
 }
 ```
