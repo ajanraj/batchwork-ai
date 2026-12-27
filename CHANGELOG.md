@@ -4,6 +4,13 @@ All notable changes to `batchwork-ai` are documented here. The format follows [K
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-27
+
+- Gemini 4 and Helium batches now keep Google Search and other built-in tools, including when you send your own functions in the same request. Follow-up messages keep their thought signatures and media. Batchwork omits sampling settings these models ignore and catches unsupported `cachedContent` before upload.
+- GPT Image 2.6 Flare and Sunburst now accept `complexity`, SVG output and animated GIFs for generation and edits. Use `frameCount` and `frameDurationMs` to control an animation. SVG and GIF output require OpenAI project access.
+- Image edits accept the same option names as generation. Existing OpenAI field names still work. The CLI saves GIFs as `.gif` and records SVG files as `image/svg+xml` in the manifest, keeping the `.bin` extension.
+- Updated the [provider examples](https://batchwork.ajanraj.com/docs/providers) and switched the OpenAI demo to GPT-6 Luna.
+
 ## [0.4.0] - 2026-12-27
 
 Check token usage in the terminal, review saved jobs offline and use newer model options across all eight providers. Batchwork still supports Python 3.11 and later. JSON and JSONL output keep schema version 1.
@@ -126,7 +133,8 @@ First release published to PyPI as `batchwork-ai`.
 
 Initial tagged version; superseded by 0.1.1 for the PyPI name change.
 
-[Unreleased]: https://github.com/ajanraj/batchwork-ai/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/ajanraj/batchwork-ai/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/ajanraj/batchwork-ai/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/ajanraj/batchwork-ai/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/ajanraj/batchwork-ai/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/ajanraj/batchwork-ai/compare/v0.2.2...v0.2.3
