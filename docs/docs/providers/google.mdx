@@ -39,7 +39,68 @@ async with Batchwork() as client:
 
 You can also use `google/gemini-4-hydrogen`, `google/gemini-4-carbon` or `google/gemini-4-neon`. The prefix `gemini/` works as an alias for `google/`.
 
-On Gemini 3, Gemini 4 and Helium, you can combine a built-in tool such as Google Search with your own functions. For example, ask Gemini to find the museum’s closing time and call your booking system to check available slots. Batchwork keeps both tools in the request and preserves thought signatures and media when you send the tool results back.
+On Gemini 3, Gemini 4 and Helium, you can combine a built-in tool such as Google Search with your own functions. The `gemini-pro-latest` and `gemini-flash-latest` aliases also keep both tools.
+
+## Continue after a search and a function call
+
+Suppose you want to book a museum visit. Google can look up the opening hours, but only your booking system knows which slots are free. Add your function to the `search` tool from the previous example.
+
+```python
+from batchwork import FunctionTool, UserMessage
+
+model = "google/gemini-helium"
+question = UserMessage(
+    content="Find Friday's British Museum hours and check open slots."
+)
+slots = FunctionTool(
+    name="available_slots",
+    description="Return the museum's available time slots this Friday.",
+    input_schema={"type": "object", "properties": {}},
+)
+tools = [search, slots]
+
+async with Batchwork() as client:
+    job = await client.batch(
+        model=model, requests=[BatchRequest(messages=[question], tools=tools)]
+    )
+    await job.wait(timeout=3600)
+    result, = await job.collect()
+```
+
+Google has already run the search. Run only the function it asks you to handle. This example expects one call to `available_slots` and uses sample times in place of a booking lookup.
+
+```python
+from batchwork import (
+    AssistantMessage, CustomPart, JsonToolOutput, ToolMessage, ToolResultPart,
+)
+
+if result.error:
+    raise RuntimeError(result.error.message)
+
+parts = result.response["candidates"][0]["content"]["parts"]
+calls = [part["functionCall"] for part in parts if "functionCall" in part]
+if len(calls) != 1 or calls[0]["name"] != "available_slots":
+    raise ValueError("Check the response for a single available_slots call.")
+
+turn = AssistantMessage(content=[
+    CustomPart(kind="google.part", provider_options={"google": part})
+    for part in parts
+])
+answer = ToolResultPart(
+    tool_call_id=calls[0]["id"],
+    tool_name=calls[0]["name"],
+    output=JsonToolOutput(value={"slots": ["14:00", "15:30"]}),
+)
+follow_up = BatchRequest(
+    messages=[question, turn, ToolMessage(content=[answer])],
+    tools=tools,
+)
+
+async with Batchwork() as client:
+    next_job = await client.batch(model=model, requests=[follow_up])
+```
+
+Keep [every part Google returned](https://aistudio.google.com/docs/tool-combination?generate-content=true#critical-fields) in its original order. Wrapping each part in `CustomPart` preserves the search call, the search result and their thought signatures. The last line submits a second batch, which Google bills separately.
 
 ## Embeddings
 

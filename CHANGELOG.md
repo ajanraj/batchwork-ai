@@ -6,9 +6,9 @@ All notable changes to `batchwork-ai` are documented here. The format follows [K
 
 ## [0.4.1] - 2026-12-27
 
-- Gemini 4 and Helium batches now keep Google Search and other built-in tools, including when you send your own functions in the same request. Follow-up messages keep their thought signatures and media. Batchwork omits sampling settings these models ignore and catches unsupported `cachedContent` before upload.
+- Gemini 4 and Helium batches now keep Google Search and other built-in tools alongside your own functions. The Pro and Flash `-latest` aliases also keep both. Use [the follow-up example](https://batchwork.ajanraj.com/docs/providers/google#continue-after-a-search-and-a-function-call) to send the full signed response back to Gemini. Batchwork omits sampling settings Gemini 4 and Helium ignore and catches unsupported `cachedContent` before upload.
 - GPT Image 2.6 Flare and Sunburst now accept `complexity`, SVG output and animated GIFs for generation and edits. Use `frameCount` and `frameDurationMs` to control an animation. SVG and GIF output require OpenAI project access.
-- Image edits accept the same option names as generation. Existing OpenAI field names still work. The CLI saves GIFs as `.gif` and records SVG files as `image/svg+xml` in the manifest, keeping the `.bin` extension.
+- Image edits accept the same option names as generation. Existing OpenAI edit options still work, including `n` and `size`. The CLI counts all requested variations before upload. It saves GIFs as `.gif` and records SVG files as `image/svg+xml` in the manifest, keeping the `.bin` extension.
 - Updated the [provider examples](https://batchwork.ajanraj.com/docs/providers) and switched the OpenAI demo to GPT-6 Luna.
 
 ## [0.4.0] - 2026-12-27
