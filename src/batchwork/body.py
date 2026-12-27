@@ -760,10 +760,13 @@ def _text_body(
             if native_tools:
                 body["tools"] = native_tools
         tool_choice = _value(item, "tool_choice", "toolChoice")
-        if tool_choice is not None:
-            mode = (
-                "ANY" if tool_choice == "required" else "NONE" if tool_choice == "none" else "AUTO"
-            )
+        if tool_choice is not None or mixed_tools:
+            # Google disallows AUTO when server-side tool invocations are enabled.
+            mode = "VALIDATED" if mixed_tools else "AUTO"
+            if tool_choice == "required":
+                mode = "ANY"
+            elif tool_choice == "none":
+                mode = "NONE"
             tool_config: dict[str, object] = {"mode": mode}
             if is_string_mapping(tool_choice):
                 name = tool_choice.get("tool_name", tool_choice.get("toolName"))
@@ -772,11 +775,6 @@ def _text_body(
             body["toolConfig"] = {
                 "functionCallingConfig": tool_config,
                 **({"includeServerSideToolInvocations": True} if mixed_tools else {}),
-            }
-        elif mixed_tools:
-            body["toolConfig"] = {
-                "functionCallingConfig": {"mode": "VALIDATED"},
-                "includeServerSideToolInvocations": True,
             }
         retrieval_config = options.get("retrievalConfig")
         if retrieval_config is not None:

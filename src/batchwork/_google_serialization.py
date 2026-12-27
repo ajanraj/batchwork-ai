@@ -32,17 +32,12 @@ def _tool_file(part: Mapping[str, object]) -> tuple[str, bool, str] | None:
     kind = part.get("type")
     media_type = part.get("media_type", part.get("mediaType"))
     raw_data = part.get("data")
-    if kind == "file-data":
+    if kind in {"file-data", "image-data"}:
         raw_data = {"type": "data", "data": raw_data}
-    elif kind == "file-url":
+    elif kind in {"file-url", "image-url"}:
         raw_data = {"type": "url", "url": part.get("url")}
         url = part.get("url")
         media_type = media_type or (mimetypes.guess_type(url)[0] if isinstance(url, str) else None)
-    elif kind == "image-data":
-        raw_data = {"type": "data", "data": raw_data}
-    elif kind == "image-url":
-        raw_data = {"type": "url", "url": part.get("url")}
-        media_type = "image"
     elif kind != "file":
         return None
     if not isinstance(media_type, str):
@@ -96,8 +91,15 @@ def _tool_content(
             text.append(str(item.get("text", "")))
             continue
         file = _tool_file(item) if is_string_mapping(item) else None
-        if file is not None and file[1]:
-            response_parts.append({"inlineData": {"mimeType": file[2], "data": file[0]}})
+        if file is not None:
+            source, inline, media_type = file
+            if inline:
+                response_parts.append({"inlineData": {"mimeType": media_type, "data": source}})
+            else:
+                file_data = {"fileUri": source}
+                if media_type != "application/octet-stream":
+                    file_data["mimeType"] = media_type
+                response_parts.append({"fileData": file_data})
         elif item is not None:
             text.append(json.dumps(item, separators=(",", ":")))
     function_response: dict[str, object] = {

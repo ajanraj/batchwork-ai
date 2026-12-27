@@ -627,12 +627,13 @@ def test_google_search_and_function_tools_survive_batch_preparation(model: str) 
     file_search = ProviderDefinedTool(
         id="google.file_search", name="files", args={"fileSearchStoreNames": ["fileSearchStores/a"]}
     )
-    search_only, files, mixed, selected = build_text_bodies(
+    search_only, files, function_only, mixed, selected = build_text_bodies(
         BatchProvider.GOOGLE,
         model,
         [
             BatchRequest(prompt="Find the venue.", tools=[search]),
             BatchRequest(prompt="Read the programme.", tools=[file_search]),
+            BatchRequest(prompt="Look up tickets.", tools=[lookup], tool_choice="auto"),
             BatchRequest(prompt="Check availability.", tools=[search, lookup]),
             BatchRequest(prompt="Look up tickets.", tools=[search, lookup], tool_choice="auto"),
         ],
@@ -642,12 +643,13 @@ def test_google_search_and_function_tools_survive_batch_preparation(model: str) 
     assert search_only.body["tools"] == [{"googleSearch": {}}]
     assert files.body["tools"] == [{"fileSearch": {"fileSearchStoreNames": ["fileSearchStores/a"]}}]
     assert "toolConfig" not in search_only.body
-    for item, mode in ((mixed, "VALIDATED"), (selected, "AUTO")):
+    assert function_only.body["toolConfig"] == {"functionCallingConfig": {"mode": "AUTO"}}
+    for item in (mixed, selected):
         function, native = item.body["tools"]
         assert function["functionDeclarations"][0]["name"] == "lookup"
         assert native == {"googleSearch": {}}
         assert item.body["toolConfig"] == {
-            "functionCallingConfig": {"mode": mode},
+            "functionCallingConfig": {"mode": "VALIDATED"},
             "includeServerSideToolInvocations": True,
         }
 
@@ -675,41 +677,49 @@ def test_google_current_models_keep_thinking_and_omit_retired_sampling(model: st
 
 @pytest.mark.parametrize("model", ["gemini-3-pro", "gemini-4-carbon", "gemini-helium"])
 def test_google_preserves_json_and_multimodal_tool_outputs(model: str) -> None:
+    url = "https://generativelanguage.googleapis.com/v1beta/files/plan"
     built = build_text_bodies(
         BatchProvider.GOOGLE,
         model,
         [
-            {
-                "messages": [
-                    {
-                        "role": "tool",
-                        "content": [
-                            {
-                                "type": "tool-result",
-                                "toolCallId": "json_call",
-                                "toolName": "lookup",
-                                "output": {"type": "json", "value": {"ok": True}},
-                            },
-                            {
-                                "type": "tool-result",
-                                "toolCallId": "file_call",
-                                "toolName": "render",
-                                "output": {
-                                    "type": "content",
-                                    "value": [
-                                        {"type": "text", "text": "done"},
-                                        {
-                                            "type": "file",
-                                            "data": {"type": "data", "data": "aW1hZ2U="},
-                                            "mediaType": "image/png",
-                                        },
-                                    ],
+            BatchRequest.model_validate(
+                {
+                    "messages": [
+                        {
+                            "role": "tool",
+                            "content": [
+                                {
+                                    "type": "tool-result",
+                                    "toolCallId": "json_call",
+                                    "toolName": "lookup",
+                                    "output": {"type": "json", "value": {"ok": True}},
                                 },
-                            },
-                        ],
-                    }
-                ]
-            }
+                                {
+                                    "type": "tool-result",
+                                    "toolCallId": "file_call",
+                                    "toolName": "render",
+                                    "output": {
+                                        "type": "content",
+                                        "value": [
+                                            {"type": "text", "text": "done"},
+                                            {
+                                                "type": "file",
+                                                "data": {"type": "data", "data": "aW1hZ2U="},
+                                                "mediaType": "image/png",
+                                            },
+                                            {
+                                                "type": "file",
+                                                "data": {"type": "url", "url": url},
+                                                "mediaType": "application/pdf",
+                                            },
+                                        ],
+                                    },
+                                },
+                            ],
+                        }
+                    ]
+                }
+            )
         ],
     )[0]
 
@@ -726,7 +736,10 @@ def test_google_preserves_json_and_multimodal_tool_outputs(model: str) -> None:
                 "id": "file_call",
                 "name": "render",
                 "response": {"name": "render", "content": "done"},
-                "parts": [{"inlineData": {"mimeType": "image/png", "data": "aW1hZ2U="}}],
+                "parts": [
+                    {"inlineData": {"mimeType": "image/png", "data": "aW1hZ2U="}},
+                    {"fileData": {"mimeType": "application/pdf", "fileUri": url}},
+                ],
             }
         },
     ]
