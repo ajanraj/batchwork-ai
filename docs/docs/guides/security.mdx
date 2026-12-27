@@ -1,36 +1,42 @@
 ---
 title: Security
-description: "Understand Batchwork's credential, media fetch, webhook signature, and replay-safety boundaries before production use."
+description: "Check where Batchwork sends credentials and media, verify webhook signatures and handle duplicate deliveries safely."
 ---
 
 ## Credentials
 
-Pass secrets through provider environment variables or `ProviderCredentials`; do not place them in requests, metadata, logs, or `custom_id`. Per-call values override client configuration, which overrides the environment. Injected base URLs and headers are trusted application configuration, but base URLs still require HTTPS and cannot contain userinfo, a query, or a fragment. HTTP is allowed only for the exact host `localhost` or a literal loopback IP such as `127.0.0.1` or `::1`, not a hostname that resolves to loopback. This validation intentionally hardens the trusted-configuration boundary.
+Use environment variables or `ProviderCredentials` for API keys. Keep secrets out of prompts, metadata, logs and `custom_id`. A per-call credential overrides the client setting, which takes priority over the environment.
+
+Only send requests to a gateway you trust. It receives your credentials and headers. Configure an HTTPS base URL without credentials, a query or a fragment. For local development, HTTP is allowed with `localhost` or a literal loopback IP such as `127.0.0.1` or `::1`. A hostname that happens to resolve to loopback doesn’t qualify.
 
 ## Remote media
 
-The default media resolver accepts bytes, data URLs, public HTTPS URLs, local paths, and provider file references. Local paths are literal: home directories, environment variables, shell substitutions, and globs are not expanded. Files must resolve to readable regular files and are read only up to the configured bound. The CLI resolves relative paths from a workload file's parent or from the working directory for stdin, then freezes the bytes before provider serialization. For fetched URLs the resolver rejects credentials, private or reserved addresses, DNS rebinding, non-HTTPS redirects, oversized bodies, and unsupported media. It uses an isolated client and never forwards provider credentials, configured headers, cookies, or authorization state. Keep `BatchLimits.max_request_bytes` appropriate for your service.
+The default resolver accepts bytes, data URLs, public HTTPS URLs, local paths and provider file references. It treats paths literally, without expanding `~`, variables, shell commands or globs. It only reads regular files within the configured size limit.
+
+For a file input, the CLI resolves relative paths from the directory that contains the input file. For stdin it uses the current directory. It reads the bytes before it builds the provider requests.
+
+For downloads, the resolver checks for URL credentials, private or reserved addresses, DNS rebinding, non-HTTPS redirects, oversized responses and unsupported media. It uses an isolated client without your provider credentials, headers, cookies or authorization state. Set `BatchLimits.max_request_bytes` to a size your service can handle.
 
 ## Provider-direct URLs
 
-Some URLs are not fetched by Batchwork. They are passed directly to the selected provider and retrieved under that provider's network, authentication, retention, and size policies. Batchwork therefore does not DNS-validate, content-sniff, or byte-limit those resources.
+When a provider can fetch a URL directly, Batchwork sends it the URL. The provider’s network, authentication, retention and size policies apply. Batchwork can’t inspect the downloaded content, check the destination’s DNS or enforce a byte limit on that fetch.
 
-Direct modes include OpenAI image URLs and Responses PDF URLs, Anthropic image/PDF URLs, Groq image URLs, Mistral HTTPS PDF URLs, xAI image/file URLs, and constrained Google Gemini Files/YouTube URLs. Other remote media is resolved and inlined where the adapter supports it.
+OpenAI and Azure OpenAI can fetch images and Responses PDFs. Anthropic can fetch images and PDFs, Groq can fetch images, and Mistral can fetch HTTPS PDFs. xAI accepts image and file URLs. Google can fetch supported Gemini Files and YouTube URLs. For other media, Batchwork downloads and includes the content where the adapter supports it.
 
-Treat provider-direct URLs as provider-visible input. Do not assume `DefaultMediaResolver` SSRF controls apply to them.
+Only supply URLs you’re willing to share with the provider. These requests bypass the network checks in `DefaultMediaResolver`.
 
 ## Outbound webhooks
 
-The default webhook path requires HTTPS, rejects URL credentials, resolves every address as globally routable, and pins delivery to the validated address. It does not follow redirects. A custom URL validator or transport replaces part of that boundary, so apply equivalent SSRF and redirect controls.
+The default webhook transport requires HTTPS, rejects embedded credentials and checks that every resolved address is publicly routable. It connects to a validated address and refuses redirects. If you provide a custom validator or transport, keep equivalent checks against server-side request forgery and redirects.
 
 ## Signatures and replay protection
 
-`sign_webhook()` and `verify_webhook()` use Standard Webhooks-compatible HMAC-SHA256 headers with a five-minute timestamp tolerance. Verify the exact raw request body before JSON parsing. Each delivery attempt has a replay identity; the stable event identity remains suitable for consumer idempotency.
+With a signing secret, `sign_webhook()` and `verify_webhook()` use Standard Webhooks-compatible HMAC-SHA256 headers. The default timestamp tolerance is five minutes. Verify the original request bytes before parsing JSON. Track delivery IDs to catch replays and use the stable event ID to avoid processing the same event twice.
 
-`MemoryWebhookReplayStore` is atomic only within one process. Distributed receivers should implement `AtomicWebhookReplayStore.claim()` with an atomic write-if-absent and expiry operation.
+A `MemoryWebhookReplayStore` only coordinates receivers in one process. For several workers, implement `AtomicWebhookReplayStore.claim()` so that inserting an unseen delivery ID and setting its expiry happen in one atomic operation.
 
 `verify_webhook()` returns a claimed `VerifiedWebhook`. If handling fails after verification, call `await verified.release()` before returning a retryable response so the same signed delivery can be verified again.
 
 ## Delivery semantics
 
-The poller provides at-least-once delivery: it performs the completion side effect before persisting `delivered_at`. Consumers must deduplicate by event ID, and operators should retain undelivered records for retry rather than deleting them after a transient error.
+The poller records `delivered_at` after the callback or webhook succeeds. If it stops between those steps, a later tick can repeat the delivery. Deduplicate by event ID and keep undelivered records so you can retry after a temporary failure.

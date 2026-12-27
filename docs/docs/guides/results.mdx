@@ -3,7 +3,7 @@ title: Results
 description: "Consume unordered provider results, handle partial failures, inspect usage, and access raw responses from completed batches."
 ---
 
-Batchwork normalizes provider result records without hiding provider-native data. Wait for the provider batch to finish, then stream records or collect them into memory.
+After a job finishes, use `job.results()` to process one answer at a time. For a small batch, `job.collect()` gives you the whole list. Both return the same fields for each item.
 
 ## Stream result records
 
@@ -14,16 +14,16 @@ async for result in job.results():
     print(result.custom_id, result.status)
 ```
 
-`results()` returns an async iterator. It streams completed result records from provider files, inline responses, or paginated endpoints; it is not token streaming and does not yield while the provider is still generating a request.
+The iterator reads finished records from output files, inline responses or pages of results. You get one item at a time, after the provider finishes generating it.
 
-The client-level equivalent is also an async iterator:
+If you already have a `BatchRef`, you can also iterate through the client directly.
 
 ```python
 async for result in client.get_batch_results(ref):
     ...
 ```
 
-Do not `await` the iterator itself.
+Use `async for` with either iterator. Calling `await` on the iterator itself raises a type error.
 
 ## Collect into memory
 
@@ -32,11 +32,11 @@ results = await job.collect()
 by_id = {result.custom_id: result for result in results}
 ```
 
-`collect()` buffers every result and is convenient for smaller batches. Prefer `results()` when outputs may be large.
+A batch of generated images can take a lot of memory. Use `results()` if you want to save each file as you read it.
 
 ## Correlate by `custom_id`
 
-Provider output order is not guaranteed. Never zip result order with request order; join through `custom_id`.
+The first result might belong to the last input. If you assigned IDs to the original requests, use them to look up the source.
 
 ```python
 inputs = {request.custom_id: request for request in requests}
@@ -47,7 +47,7 @@ async for result in job.results():
 
 ## Handle mixed outcomes
 
-A completed provider batch may contain successful and unsuccessful request items.
+A completed job can still have failed items. Check `result.status` before storing an answer. In this example, the storage and retry functions belong to your application.
 
 ```python
 async for result in job.results():
@@ -60,18 +60,18 @@ async for result in job.results():
             await mark_unfinished(result.custom_id)
 ```
 
-| Status | Meaning |
-| --- | --- |
-| `succeeded` | The item produced a provider response. |
-| `errored` | The provider returned an item-level error; `error` is populated. |
-| `expired` | The provider did not finish the item before expiry. |
-| `canceled` | The item was canceled. |
+| Status      | Meaning                                              |
+| ----------- | ---------------------------------------------------- |
+| `succeeded` | The item produced a provider response.               |
+| `errored`   | The request failed. Read `result.error` for details. |
+| `expired`   | The provider did not finish the item before expiry.  |
+| `canceled`  | The item was canceled.                               |
 
 ## Normalized fields
 
 | Field | Contents |
 | --- | --- |
-| `custom_id` | Correlation identity from the request. |
+| `custom_id` | ID from the input request. |
 | `status` | Normalized item status. |
 | `text` | Text extracted from a supported provider response, including transcripts. |
 | `embedding` | One embedding vector. |
@@ -83,7 +83,20 @@ async for result in job.results():
 | `error` | Structured message, code, and type for errored items. |
 | `response` | Provider-specific response data retained for fields Batchwork does not normalize. |
 
-Tool calls, finish reasons, citations, reasoning data, and other provider-specific content generally remain in `response`.
+For tool calls, finish reasons, citations or reasoning details, inspect `result.response`.
+
+## Token counts
+
+Read `result.usage` when present. Each count is optional. A missing count means the provider didn’t report it. An explicit zero is meaningful. Use `total_tokens` when it’s available because a provider can include tokens outside the input and output breakdown.
+
+```python
+async for result in job.results():
+    usage = result.usage
+    if usage is not None and usage.total_tokens is not None:
+        print(result.custom_id, usage.total_tokens)
+```
+
+The [CLI](/docs/cli#token-usage) adds up successful items and marks incomplete counts as partial. In a script, keep track of how many results supplied usage before treating a sum as the cost of a full job.
 
 ## Result transport by provider
 
@@ -92,16 +105,16 @@ Tool calls, finish reasons, citations, reasoning data, and other provider-specif
 | OpenAI       | Output and error JSONL files                 |
 | Azure OpenAI | Output and error JSONL files                 |
 | Anthropic    | JSONL stream from a same-origin provider URL |
-| Google       | Inline operation response only               |
+| Google       | Inline responses or streamed JSONL files     |
 | Groq         | Output and error JSONL files                 |
 | Mistral      | Output and error JSONL files                 |
 | Together AI  | Output and error JSONL files                 |
 | xAI          | Paginated results endpoint                   |
 
-Batchwork streams an error file after an output file when the provider exposes both. Calling results before they are available raises `BatchworkError` rather than returning an incomplete list.
+If a provider gives you both files, Batchwork reads the output file first and the error file second. Wait for the job to finish before fetching results. An early fetch can raise `BatchworkError`.
 
 ## HTTP and parsing failures
 
-Provider lifecycle HTTP errors identify the method, URL, and status without embedding the provider response body in the exception. Invalid JSON, non-object responses, malformed JSONL, and unsupported provider result modes raise concrete `BatchworkError` messages.
+For HTTP failures, Batchwork reports the method, URL and status without including the provider’s response body in the exception. Invalid JSON, an unexpected response shape, malformed JSONL and unsupported result formats raise `BatchworkError`.
 
 See [Jobs](/docs/guides/jobs), [Text](/docs/modalities/text), [Embeddings](/docs/modalities/embeddings), [Images](/docs/modalities/images), and [Videos](/docs/modalities/videos).

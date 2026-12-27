@@ -56,7 +56,7 @@ secret headers, prompts, or sensitive content in it.
 For a small selected-provider inner object:
 
 ```console
-batchwork submit text requests.jsonl --model openai/gpt-5 \
+batchwork submit text requests.jsonl --model openai/gpt-6-luna \
   --provider-options '{"reasoningEffort":"high"}'
 ```
 
@@ -79,8 +79,8 @@ OpenAI speaks the OpenAI wire format: key `provider_options` under `openai`, nev
 ## Volume authorization
 
 Hard limits are 50,000 requests, 20 MiB per serialized provider request, and 200 MiB aggregate
-upload, with lower provider limits authoritative. `--allow-large-batch` never bypasses hard
-limits.
+upload. Google caps inline batches at 20 MiB. Together limits each encoded line to 10 MB
+and the whole file to 100 MB. `--allow-large-batch` never bypasses hard limits.
 
 The soft gate is above 10,000 requests, 50 MiB aggregate serialized upload, 100 requested
 generated images, or 20 requested generated videos. Report the measured gate and obtain

@@ -1,9 +1,9 @@
 ---
 title: Groq
-description: "Groq file-backed chat batches in Batchwork with OpenAI-compatible result files and the unified typed job lifecycle."
+description: "Submit Groq batches for chat, audio transcription or translation. Choose reasoning settings and handle errors for individual requests."
 ---
 
-Groq uses an OpenAI-compatible file-backed chat batch. Batchwork builds JSONL, uploads it, creates the batch, then streams output and error files through the shared normalized result model.
+Use Groq to run chat prompts, transcribe recordings or translate speech into English. Put one kind of request in each batch.
 
 ## At a glance
 
@@ -28,26 +28,27 @@ async with Batchwork() as client:
     job = await client.batch(
         model="groq/llama-3.3-70b-versatile",
         requests=[
-            BatchRequest(custom_id="a", prompt="Summarize the first document."),
-            BatchRequest(custom_id="b", prompt="Summarize the second document."),
+            BatchRequest(custom_id="a", prompt="Label this as a bug or feature request. Export hangs at 90%."),
+            BatchRequest(custom_id="b", prompt="Label this as a bug or feature request. Please add CSV export."),
         ],
     )
 ```
 
-## Lifecycle
+## How Groq processes a batch
 
-1. Requests become OpenAI-shaped JSONL lines.
-2. The serializer initially produces `/openai/v1/chat/completions`; the Groq adapter normalizes the batch endpoint to `/v1/chat/completions`.
-3. Batchwork uploads through `/files` and creates `/batches` with a 24-hour completion window and optional metadata.
-4. `poll()` retrieves the batch object.
-5. `results()` streams output and error files.
-6. `cancel()` calls the provider cancel route.
+Batchwork uploads JSONL through `/files` and creates a job at `/batches` with a 24-hour completion window. The API base URL includes `/openai`. Groq expects `/v1/chat/completions` on the JSONL lines themselves.
 
-## Options and translation
+Call `job.poll()` for the current status, `job.results()` to read the output and error files, or `job.cancel()` to request cancellation. Batchwork forwards batch metadata.
 
-Groq-specific options include `parallelToolCalls`, `reasoningFormat`, `reasoningEffort`, and `serviceTier`. Assistant `ReasoningPart` content is emitted as Groq’s `reasoning` field. Common messages, function tools, tool choice, and request settings use the OpenAI-compatible chat shape. Unsupported arbitrary Groq options are not passed through.
+## Chat options
 
-Exact CLI text provider-option keys are `parallelToolCalls`, `reasoningEffort`, `reasoningFormat`, `serviceTier`, and `user`. Only `chat-completions` is a valid explicit `--endpoint`. Unknown keys fail locally; `parallelToolCalls` must be boolean and the remaining keys are strings. Canonical `top_k` is unsupported. Batch metadata is supported and forwarded. Package hard bounds are 50,000 requests, 20 MiB per serialized request, and 200 MiB aggregate, subject to lower Groq/model limits.
+For text, omit `--endpoint` or use `chat-completions`. Groq accepts `parallelToolCalls` and `includeReasoning` as booleans. The options `reasoningEffort`, `reasoningFormat`, `serviceTier` and `user` take strings. Check the [reasoning guide](https://console.groq.com/docs/reasoning) for the options your model supports.
+
+If you only want the answer, set `includeReasoning` to `false` on a compatible model. To choose how Groq returns reasoning, use `reasoningFormat` on its own. Setting both options fails locally, even when `includeReasoning` is `false`. Batchwork also rejects unknown keys and `top_k`.
+
+When you pass an earlier assistant message with a `ReasoningPart`, Batchwork puts it in Groq’s `reasoning` field. Messages, function tools and tool choice otherwise follow the OpenAI chat format.
+
+Keep each file under Groq’s 200 MB limit and at or below 50,000 requests. Batchwork also limits each serialized request to 20 MiB by default.
 
 ## Audio transcription and translation
 
@@ -66,17 +67,15 @@ job = await client.batch_transcriptions(
 )
 ```
 
-Groq audio bodies carry `url`; `timestamp_granularities` also sets `response_format: "verbose_json"`. `audio_url` must be a hosted URL the provider can fetch. `batch_translations` works identically minus `language` (English output only). See [Transcription](/docs/modalities/transcriptions) and [Translation](/docs/modalities/translations).
+Use a hosted `audio_url` that Groq can fetch. Batchwork sends it as `url` and requests `verbose_json` when you set `timestamp_granularities`. To translate speech into English, call `batch_translations()` and omit `language`. See [Transcription](/docs/modalities/transcriptions) and [Translation](/docs/modalities/translations).
 
 ## Image input
 
-Groq text batches can consume supported image inputs. Other file media types are rejected during serialization. “Image generation: No” means Groq is not exposed through `batch_images()`; it does not mean vision input is unavailable.
+A vision model can answer questions about an image in a chat request. Batchwork rejects other file types in Groq chat. For an audio file, use a transcription or translation job.
 
 ## Results
 
-Text, usage, and item errors are normalized through the OpenAI-compatible result parser. Provider-specific fields remain in `result.response`. Batch metadata is forwarded when creating the provider batch.
-
-Groq does not support embeddings or image-generation output through Batchwork.
+Read the answer or transcript from `result.text`. Check `result.usage` and `result.error` for each item. Groq’s other fields, including reasoning when requested, remain in `result.response`. Batchwork doesn’t offer Groq embedding or image generation jobs.
 
 ## Official references
 

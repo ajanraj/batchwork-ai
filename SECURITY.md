@@ -2,12 +2,7 @@
 
 ## Supported versions
 
-Security fixes are released for the latest published version of Batchwork.
-
-| Version          | Supported |
-| ---------------- | --------- |
-| 0.1.x            | Yes       |
-| Earlier versions | No        |
+We publish security fixes for the [latest version of Batchwork](https://pypi.org/project/batchwork-ai/). If you’re running an older version, upgrade to receive the fixes.
 
 ## Reporting a vulnerability
 

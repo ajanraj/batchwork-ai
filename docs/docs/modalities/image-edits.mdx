@@ -1,21 +1,26 @@
 ---
 title: Image editing
-description: "Edit image batches through OpenAI and xAI with Batchwork's file-ID and URL image references, optional masks, and normalized image results."
+description: "Edit images with OpenAI or xAI using hosted URLs or file IDs. Apply a mask on OpenAI and save the edited images."
 ---
 
-Image-edit batches are supported through OpenAI and xAI. Source images are passed as references — an OpenAI Files `file_id` or an `image_url` — and edited results land on `result.images` exactly like [image generation](/docs/modalities/images).
+Start with a source image and a prompt that describes what to change. Both OpenAI and xAI accept a URL or a file ID from that provider. To make a new image from a prompt alone, see [Image generation](/docs/modalities/images).
 
 ## CLI
 
-Use `batchwork submit image-edits` to return after registration or `batchwork run image-edits` for the complete submit, wait, and results lifecycle. JSON, JSONL, and CSV sources map to `BatchImageEditRequest`; text input is not supported for image edits.
+Each row of `edits.csv` needs a prompt and a source image. Use `run` to wait for the edits or `submit` to come back later. A plain text file can’t carry both fields.
 
 ```bash
 batchwork --json run image-edits edits.csv \
-  --model openai/gpt-image-2 \
+  --model openai/gpt-image-2.6-flare \
   --size 1536x1024
 ```
 
-CSV columns are `custom_id`, required `prompt`, exactly one of `image_url`/`file_id`, optional `mask_url` or `mask_file_id` (at most one), `n`, and `size`. Multi-image edits require JSON or JSONL. `--output-dir` materialization works the same as image generation.
+```csv
+custom_id,prompt,image_url
+bike,Change the brick wall to deep green,https://example.com/bike.png
+```
+
+Replace the example URL with an image the provider can fetch. Supply either `image_url` or `file_id` per row. Optional columns include `custom_id` and `n`. On OpenAI you can also add `size` and one of `mask_url` or `mask_file_id`. Switch to JSON or JSONL for edits with several source images. Add `--output-dir` to save the results.
 
 ## OpenAI
 
@@ -24,7 +29,7 @@ from batchwork import BatchImageEditRequest, BatchImageUrlRef, Batchwork
 
 async with Batchwork() as client:
     job = await client.batch_image_edits(
-        model="openai/gpt-image-2",
+        model="openai/gpt-image-2.6-flare",
         requests=[
             BatchImageEditRequest(
                 custom_id="recolor",
@@ -38,13 +43,13 @@ async with Batchwork() as client:
     images = (await job.collect())[0].images
 ```
 
-OpenAI edit batches target `/v1/images/edits`. `images` accepts `BatchImageFileRef` (`file_id`) and `BatchImageUrlRef` (`image_url`) entries, and an optional `mask` uses the same reference shape. `n` and model-supported `size` values are accepted.
+OpenAI’s `/v1/images/edits` endpoint takes `BatchImageFileRef` or `BatchImageUrlRef` entries. An optional `mask` uses the same format. Use `n` for the number of variations and `size` for the output dimensions.
 
 ## xAI
 
 ```python
 job = await client.batch_image_edits(
-    model="xai/grok-imagine-image",
+    model="xai/grok-imagine-image-2.0",
     requests=[
         BatchImageEditRequest(
             custom_id="recolor",
@@ -55,7 +60,7 @@ job = await client.batch_image_edits(
 )
 ```
 
-xAI image edits accept image URLs only. `file_id` references, `mask`, and canonical `size` are rejected locally before any network request; use `provider_options["xai"]["aspect_ratio"]` for the output shape instead. One image serializes as `image`; several serialize as `images`.
+For a stored image, use `BatchImageFileRef(file_id="file_your_upload_id")`. You can mix URLs and file IDs in the same edit. Batchwork sends a single source as `image` and several sources as `images`. xAI rejects `mask` and `size`. To choose the output shape, set `provider_options["xai"]["aspect_ratio"]`.
 
 ## Result shape
 
@@ -63,10 +68,10 @@ xAI image edits accept image URLs only. `file_id` references, `mask`, and canoni
 result.images  # list[BatchImage] | None
 ```
 
-Each `BatchImage` contains `data`, `url`, or both plus an optional `media_type`, identical to generation results. Provider-returned URLs may be signed and short-lived.
+A `BatchImage` can include `data`, a `url` or both, and an optional `media_type`. Download images at signed URLs promptly because the links expire.
 
 ## Unsupported providers
 
-Anthropic, Azure, Google Gemini, Groq, Mistral, and Together AI image-edit submissions fail locally.
+If you select a provider other than OpenAI or xAI, Batchwork stops before uploading your images.
 
 See [Image generation](/docs/modalities/images), [Provider overview](/docs/providers), and [Results](/docs/guides/results).

@@ -1,29 +1,29 @@
 ---
 title: Image generation
-description: "Generate image batches through OpenAI, Google Gemini, and xAI with Batchwork's normalized image result collection APIs."
+description: "Generate images with OpenAI, Google Gemini or xAI. Choose a size and aspect ratio, then save the files with the Batchwork CLI."
 ---
 
-Image-output batches are supported through OpenAI, Google Gemini, and xAI. Images supplied to a text request are input media and use `batch()`, not `batch_images()`. For editing existing images through OpenAI or xAI, see [Image editing](/docs/modalities/image-edits).
+Use `batch_images()` to generate images from prompts. To ask a question about a photo, pass the image to [a text request](/docs/modalities/text). To change an existing image, see [Image editing](/docs/modalities/image-edits).
 
 ## CLI
 
-Use `batchwork submit images` to return after registration or `batchwork run images` for the complete submit, wait, and results lifecycle. JSON, JSONL, CSV, and text sources map to `BatchImageRequest`; missing `custom_id` values are generated deterministically.
+Use `batchwork run images` to submit prompts and wait for the images. If you’d like to close the terminal while the job runs, use `batchwork submit images` and keep the job ID. The CLI reads JSON, JSONL, CSV and plain text, and assigns a `custom_id` to each prompt that needs one.
 
 ```bash
 batchwork --json run images prompts.jsonl \
-  --model openai/gpt-image-2 \
+  --model openai/gpt-image-2.6-flare \
   --n 2 \
   --size 1536x1024
 ```
 
-Machine output preserves normalized image data and URLs. Human output shows image counts but never prints inline data or complete URLs. Result retrieval does not download URLs or write local files unless `--output-dir` is explicit:
+In a terminal, you’ll see an image count. JSON and JSONL also include the image data and URLs. To save files to disk, add `--output-dir` to `run` or `results`. Replace the ID below with the one from `submit`.
 
 ```bash
 batchwork --json results bw_0123456789abcdef0123456789abcdef \
   --output-dir ./generated-images
 ```
 
-The output target must be absent or an empty non-symlink directory. Batchwork writes each completed image atomically and maintains `manifest.json`; inline data wins when a provider returns both data and a URL.
+Choose a new directory or an empty one that isn’t a symlink. Batchwork saves each finished image atomically and records it in `manifest.json`. If the provider returns both a URL and inline data, Batchwork uses the data.
 
 ## OpenAI
 
@@ -32,7 +32,7 @@ from batchwork import BatchImageRequest, Batchwork
 
 async with Batchwork() as client:
     job = await client.batch_images(
-        model="openai/gpt-image-2",
+        model="openai/gpt-image-2.6-flare",
         requests=[
             BatchImageRequest(
                 custom_id="bike",
@@ -49,7 +49,7 @@ async with Batchwork() as client:
     images = (await job.collect())[0].images
 ```
 
-OpenAI image batches target `/v1/images/generations` and normalize inline base64 results. `n` and model-supported `size` values are accepted. Provider options are model-specific: DALL-E 3 supports `quality`, `style`, and `user`; DALL-E 2 supports `user`; GPT Image models support `background`, `moderation`, `outputFormat`, `outputCompression`, `quality`, and `user`. Generic `aspect_ratio` and `seed` are rejected. Image editing is outside `batch_images()`.
+Batchwork sends the request to `/v1/images/generations`. GPT Image returns base64 data. Use `size="auto"` or specify a width and height. With GPT Image 2.6, both sides must be multiples of 16. See the [OpenAI size and quality limits](/docs/providers/openai#image-generation) for pixel and aspect ratio limits. OpenAI accepts `n` and settings such as `outputFormat`, `outputCompression` and `quality`. Omit `aspect_ratio` and `seed`.
 
 ## Google Gemini
 
@@ -58,7 +58,7 @@ from batchwork import BatchImageRequest, Batchwork
 
 async with Batchwork() as client:
     job = await client.batch_images(
-        model="google/gemini-3-pro-image-preview",
+        model="google/gemini-nano-banana-3",
         requests=[
             BatchImageRequest(
                 custom_id="forest",
@@ -72,20 +72,16 @@ async with Batchwork() as client:
     images = (await job.collect())[0].images
 ```
 
-Google image batches use the inline `:batchGenerateContent` operation and return images from inline response parts.
+Gemini accepts one image per request through `:batchGenerateContent`. For three variations, send three items with separate IDs. Set `aspect_ratio` and `seed` as needed. Use `provider_options={"google": {"imageConfig": {"imageSize": "2K"}}}` for the resolution. A generic `size` fails before upload.
 
-- Exactly one image per request is supported (`n=1`).
-- `aspect_ratio` and `seed` are serialized.
-- Generic `size` is not serialized.
-- Imagen `:predict` models are outside Batchwork’s batch image scope.
-- File-mode batch results are not supported; Batchwork raises instead of silently dropping them.
+Batchwork reads both inline responses and result files. It doesn’t submit Imagen `:predict` requests.
 
 ## xAI
 
 ```python
 async with Batchwork() as client:
     job = await client.batch_images(
-        model="xai/grok-imagine-image",
+        model="xai/grok-imagine-image-2.0",
         requests=[
             BatchImageRequest(
                 custom_id="city",
@@ -105,24 +101,22 @@ async with Batchwork() as client:
                 await download_promptly(image.url)
 ```
 
-xAI requests force a base64-oriented response format, but normalization accepts image `data`, a `url`, or both. Provider-returned URLs may be signed and short-lived.
+Use `n` for the image count and `aspect_ratio` for the shape. xAI also accepts `auto` and phone ratios such as `19.5:9`. Omit `size` and `seed`. See [xAI options](/docs/providers/xai) for quality, resolution and output format.
 
-- `n` and generic `aspect_ratio` are supported.
-- Generic `size` and `seed` are not serialized.
-- xAI provider options include output format, sync mode, resolution, quality, user, and provider-level aspect ratio.
+Batchwork requests base64 data. If xAI returns a signed URL, download the image before it expires. The example uses `save_base64` and `download_promptly` as placeholders for your storage code.
 
 ## Result shape
 
-Each successful `BatchResult` may expose:
+A successful request can return several images.
 
 ```python
 result.images  # list[BatchImage] | None
 ```
 
-A `BatchImage` contains `data`, `url`, or both plus an optional `media_type`. Provider-specific response details remain available in `result.response`.
+Each `BatchImage` has `data`, a `url` or both. It can also include `media_type`. Check `result.response` for the original provider fields.
 
 ## Unsupported providers
 
-Anthropic, Azure, Groq, Mistral, and Together AI image-output submissions fail locally.
+Only OpenAI, Google Gemini and xAI support image generation through Batchwork. Other providers fail before upload.
 
 See [Provider overview](/docs/providers) and [Results](/docs/guides/results).

@@ -1,25 +1,20 @@
 ---
 title: CLI configuration and registry
-description: "CLI configuration and local job registry covering OS paths, precedence, schema, route trust, privacy, cleanup, migration, and recovery."
+description: "Find the Batchwork CLI config and registry, set up a profile, check a backup or recover a job from its provider ID."
 ---
 
-The CLI uses one optional user-scoped TOML file for non-secret profiles and one private user-scoped SQLite registry for job continuity. It never discovers project configuration, walks parent directories, loads dotenv files, or stores resolved credentials.
+Your optional TOML file holds profiles. A private SQLite registry keeps track of jobs you’ve submitted or saved. The CLI never searches your project or parent directories for settings, loads dotenv files or saves credential values.
 
 ## Path precedence
 
-Configuration resolves in this order:
+Run `batchwork --json config path` to see which files the CLI will use. It chooses each path separately, taking the first available value in the row.
 
-1. root `--config PATH`;
-2. `BATCHWORK_CONFIG`;
-3. the OS user-config default.
+| File | Global flag | Environment variable | Fallback |
+| --- | --- | --- | --- |
+| Configuration | `--config PATH` | `BATCHWORK_CONFIG` | User config directory |
+| Registry | `--registry PATH` | `BATCHWORK_REGISTRY` | User data directory |
 
-Registry resolves independently:
-
-1. root `--registry PATH`;
-2. `BATCHWORK_REGISTRY`;
-3. the OS user-data default.
-
-Use `batchwork --json config path` to inspect both effective paths. The default config may be absent. A command- or environment-selected config must exist and be readable.
+It’s fine to leave the default config file absent. If you select a path with a flag or an environment variable, the file must exist and be readable.
 
 ## OS defaults
 
@@ -29,25 +24,25 @@ Use `batchwork --json config path` to inspect both effective paths. The default 
 | macOS | `~/Library/Application Support/batchwork/config.toml` | `~/Library/Application Support/batchwork/registry.sqlite3` |
 | Windows | `%APPDATA%\batchwork\config.toml` | `%LOCALAPPDATA%\batchwork\registry.sqlite3` |
 
-On POSIX, config must be a regular non-symlink file owned by the current user and not writable by group or others.
+On POSIX systems, use a regular file that you own. The CLI rejects symlinks and config files that other users or groups can write to.
 
 ## Configuration schema
 
-Every present file requires `schema_version = 1`. Unknown keys and wrong types fail closed.
+Start your TOML file with `schema_version = 1`. Run `batchwork config validate` to catch unknown keys and incorrect value types.
 
 ```toml
 schema_version = 1
 default_profile = "work"
 
 [profiles.work.models]
-text = "openai/gpt-5"
+text = "openai/gpt-6-luna"
 embeddings = "openai/text-embedding-3-small"
-images = "openai/gpt-image-1"
-image-edits = "openai/gpt-image-1"
+images = "openai/gpt-image-2.6-flare"
+image-edits = "openai/gpt-image-2.6-flare"
 moderations = "openai/omni-moderation-latest"
 transcriptions = "groq/whisper-large-v3"
 translations = "groq/whisper-large-v3"
-videos = "xai/grok-imagine-video"
+videos = "xai/grok-imagine-video-1.5"
 
 [profiles.work.providers.openai]
 api_key_env = "WORK_OPENAI_API_KEY"
@@ -60,48 +55,48 @@ X-Application = "batchwork-cli"
 X-Gateway-Authorization = "WORK_GATEWAY_AUTHORIZATION"
 ```
 
-Profiles contain only modality model defaults and per-provider `api_key_env`, `base_url`, non-secret `headers`, and secret `header_env` references. They do not contain request defaults, provider-option dictionaries, output defaults, retries, hooks, or model aliases.
+The example routes OpenAI requests through a gateway. Remove `base_url` and the gateway headers to connect directly. Profiles can set a default model for each task and a provider’s `api_key_env`, `base_url`, `headers` and `header_env`. They can’t define aliases, request options, output defaults, retries or hooks.
 
-Profile selection for creation/direct operations is root `--profile`, `BATCHWORK_PROFILE`, configured `default_profile`, then none. For a local selector, persisted route identity is sticky; an explicit profile must produce a compatible fingerprint before network access.
+For a new job or a direct provider reference, the CLI checks `--profile`, then `BATCHWORK_PROFILE`, then `default_profile`. If none is set, it runs without a profile. A saved job keeps its original connection settings. If you explicitly select a different profile, those settings must still match before the CLI contacts the provider.
 
 ## Credentials and headers
 
-Configuration stores environment-variable names, never secret values. A selected variable that is missing or empty fails rather than falling through. Standard credential names are listed on [Configuration](/docs/configuration).
+Save environment variable names in the config. If a variable you’ve selected explicitly is missing or empty, the command stops. See [standard key names](/docs/configuration#environment-variables) for each provider.
 
-Literal header names are case-insensitive for replacement. Known sensitive names such as Authorization, Cookie, Proxy-Authorization, `X-Api-Key`, and `Api-Key` are rejected as literals. Put all secret-bearing headers in `header_env`, including unrecognized vendor headers that carry secrets. `config validate` and `config show` do not resolve credential values.
+Header replacement ignores case. Put all secrets in `header_env`, including tokens for custom gateways. The CLI rejects literal `Authorization`, `Cookie`, `Proxy-Authorization`, `X-Api-Key` and `Api-Key` headers. Neither `config validate` nor `config show` reads the secret values.
 
 ## Endpoint trust
 
-Custom `base_url` values receive provider credentials, configured headers, prompts, media, and workload metadata. Trust and authorize that destination as if it were the provider. URLs must be absolute HTTPS, except HTTP loopback development, and cannot contain userinfo, query, or fragment. A valid path prefix is preserved.
+The destination in `base_url` receives your provider credentials, headers, prompts, media and job metadata. Only configure a gateway you trust. Use an absolute HTTPS URL without credentials, a query or a fragment. HTTP is allowed for [loopback development](/docs/configuration#credential-precedence). Path prefixes are preserved.
 
 ## Registry privacy
 
-The registry stores only:
+Run `batchwork list` to see the jobs saved on this machine. This command works offline and never scans your provider accounts.
 
-- immutable local record ID and optional alias;
-- provider job ID and normalized provider reference;
-- immutable routing fingerprint and non-secret route descriptor;
-- optional modality, model, and profile label;
-- normalized state, request counts, timestamps, and optional input, output, and total token counts.
+For each job, the registry stores its local record ID, optional alias, provider ID and reference. It also records the non-secret connection settings and a fingerprint used to compare them. It can save the task, model, profile name, status, request counts, timestamps and input, output and total token counts.
 
-It never stores prompts, request bodies, media, results, raw provider payloads, secret values, input paths, or complete argv. `list` reads cached local rows and never scans provider accounts.
+The registry excludes prompts, request and result bodies, media, raw provider responses, secrets, input paths and full command lines.
 
 For a registered job, a terminal status refresh records the provider's batch usage when available. Otherwise, `results` or `run` can fill in counts after a complete download if every successful request reported usage. This works in all output modes. Repeating a download never adds the same tokens twice. A later refresh without usage leaves saved counts intact.
 
-Registry uniqueness is provider, provider job ID, and routing fingerprint. The same provider job ID may be recorded separately for distinct gateways/accounts. Aliases are case-sensitive and globally unique; immutable generated IDs remain canonical machine selectors.
+The provider, job ID and connection fingerprint identify a record. The same provider job ID can appear twice if it came through two different accounts or gateways. Aliases are unique and case-sensitive. For scripts, save the permanent `bw_...` ID.
 
 ## Cleanup
 
-`forget JOB` removes one local row and never changes remote work. `prune --older-than 30d` previews terminal rows with `terminal_at < cutoff`; equality does not qualify. Add `--yes` to commit the exact local cleanup. Status filters are ORed and all other list filters are ANDed. There is no automatic expiry.
+Use `batchwork forget JOB` to remove a local record. The provider job keeps running. To preview older finished jobs, run `batchwork prune --older-than 30d`. The cutoff is strict, so a job exactly 30 days old stays. Add `--yes` to apply the cleanup. There’s no automatic expiry.
+
+If you specify several status filters, a job can match any of them. It must also match every other filter you supply.
 
 ## Migration and backup
 
-SQLite uses `user_version`, WAL, a bounded busy timeout, short transactions, and constraints. The current registry schema is version 4. On first use, Batchwork backs up a v1, v2, or v3 registry alongside the database and migrates it in one transaction. Older jobs start with unknown token counts. Newer unsupported schemas and integrity or open failures stop the operation. Provider network I/O never occurs while holding a registry write transaction.
+The current registry schema is version 4. The first time you open a version 1, 2 or 3 registry, Batchwork saves a backup alongside it and migrates the database in a single transaction. Existing jobs start with unknown token counts. This doesn’t change the version 1 config file or machine output.
 
-Run `batchwork --json registry check` to inspect schema and integrity without migrating. Recovery reset requires `registry reset --backup`. Batchwork preserves the database and WAL/SHM sidecars as one recovery set before creating a fresh registry. If preservation fails, no reset occurs.
+Batchwork stops if the registry is newer than it supports, fails an integrity check or can’t be opened. It uses SQLite’s `user_version`, write-ahead logging (WAL), a bounded lock timeout and short transactions. A write transaction never stays open while waiting for a provider.
+
+To inspect the schema and integrity without migrating, run `batchwork --json registry check`. For recovery, `batchwork registry reset --backup` saves the database and its WAL and SHM files together before creating a fresh registry. If the backup fails, the reset stops.
 
 ## Direct-reference recovery
 
-The registry is not required for unregistered lifecycle work. Use `provider:provider-job-id` with explicit route options when local continuity is unavailable. Direct operations bypass registry lookup and mutation. After a successful direct operation, `--save` may adopt the job under a new immutable record; optional `--name` is atomic and requires `--save`.
+If your registry is unavailable, pass `provider:provider-job-id` with the original connection options. A direct command skips the local registry unless you add `--save`. Use `--save --name NAME` to save the job and give it a name in one operation.
 
-If a local record's route conflicts with an explicitly selected profile, do not rebind it. Use a direct reference with the intended route and save a distinct record. If provider acceptance succeeds but local insertion fails, machine output emits direct identity before the error; preserve it and stop rather than resubmitting.
+If an explicit profile conflicts with a saved job, use the direct provider reference and save a separate record. If the provider accepts a submission but the registry write fails, machine output gives you the direct reference before the error. Keep that reference and resume the job. Submitting again could create a duplicate.

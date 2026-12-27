@@ -10,13 +10,13 @@ from batchwork import BatchRequest, Batchwork
 
 async def main() -> None:
     requests = [
-        BatchRequest(custom_id="doc-1", prompt="Summarize the first document"),
-        BatchRequest(custom_id="doc-2", prompt="Summarize the second document"),
+        BatchRequest(custom_id="es", prompt="Translate to Spanish. Mind the gap."),
+        BatchRequest(custom_id="fr", prompt="Translate to French. Mind the gap."),
     ]
 
     async with Batchwork() as client:
         job = await client.batch(
-            model="openai/gpt-5.6-sol",
+            model="openai/gpt-6-luna",
             requests=requests,
         )
         await job.wait(timeout=3600)
@@ -35,7 +35,7 @@ asyncio.run(main())`;
       Save up to 50% on <span>AI batch requests.</span>
     </h1>
     <p class="fade-up hero__lede" style="--delay: 150ms">
-      Run batch jobs across {providers.length} providers with one async Python API or the batchwork CLI. Track jobs, check token usage, and collect results by request ID.
+      Submit a batch to any of {providers.length} providers from Python or the command line. Track the job, check token usage, and match each result to its request.
     </p>
 
     <div class="fade-up provider-orbit" style="--delay: 220ms" aria-label="Supported providers">
@@ -103,7 +103,7 @@ asyncio.run(main())`;
       <CodePanel code={quickstart} title="quickstart.py" />
     </div>
     <p class="hero__pricing-note">
-      Providers set batch pricing and model eligibility. Check current pricing before submitting.
+      Savings depend on the provider and model. Check your provider’s batch rates before you submit.
     </p>
   </div>
 </section>

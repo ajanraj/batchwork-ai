@@ -6,23 +6,30 @@ All notable changes to `batchwork-ai` are documented here. The format follows [K
 
 ## [0.4.0] - 2026-12-27
 
-The CLI now shows token usage in the terminal and saves counts for offline review. The JSON and JSONL envelope schema stays at version 1.
+Check token usage in the terminal, review saved jobs offline and use newer model options across all eight providers. Batchwork still supports Python 3.11 and later. JSON and JSONL output keep schema version 1.
 
-### Added
+### CLI and local jobs
 
-- `status` and `wait` show provider-reported batch usage. `results` sums usage across successful requests and marks partial coverage. `run` shows one summary, preferring the provider's batch counts. [#36](https://github.com/ajanraj/batchwork-ai/issues/36)
-- `batchwork --human list` shows saved input, output, and total tokens without contacting providers. A complete result download can supply missing counts in any output mode.
-- Python 3.15 support and CI coverage alongside Python 3.11 and 3.14.
+- `status` and `wait` show the provider’s token counts. `results` adds up usage across successful requests and marks incomplete counts as partial. `run` prints one summary and prefers the provider’s total, even if it arrives during result collection. [#36](https://github.com/ajanraj/batchwork-ai/issues/36)
+- `batchwork --human list` shows saved counts without contacting the provider. A complete result download can fill in missing usage in any output mode. An invalid token count no longer hides an otherwise successful result.
+- The CLI backs up registry versions 1 through 3 before upgrading to version 4. Existing jobs keep their IDs and aliases. Run `status` or `results` to populate usage for an older job.
+- Two CLI processes can now open a new registry at the same time without mistaking a concurrent setup for an unversioned database.
 
-### Changed
+### Provider changes
 
-- The local registry backs up versions 1 through 3 before migrating to version 4. Existing jobs keep their IDs and aliases. Refresh a job or collect its results to populate its counts.
-- Refreshed locked Python dependencies and GitHub Actions. The CLI reads standard input through the same binary reader for all eight workloads.
+- **OpenAI** supports GPT-6 reasoning controls and custom dimensions for GPT Image 2 generation and edits. Batchwork checks incompatible settings before upload.
+- **Azure OpenAI** accepts Responses batches from the CLI and reads OpenAI options under `openai`. Saved jobs remember the resource used at submission. An explicit authorization header takes precedence over an ambient API key.
+- **Anthropic** accepts a JSON schema through `outputFormat`. Recognized Claude 5 models use the updated output limits and omit unsupported sampling controls.
+- **Google Gemini** can stream results from a file as well as read inline responses. Batchwork checks the 20 MiB inline limit and supports new embedding settings and image sizes.
+- **Groq** accepts `includeReasoning`. Choose it or `reasoningFormat` for a given request.
+- **Mistral** accepts embedding dimensions and output data types on compatible models.
+- **Together AI** checks the 10 MB line limit and 100 MB upload limit locally, before sending any requests.
+- **xAI** supports Chat Completions alongside the default Responses endpoint, accepts stored file IDs for image edits and video inputs, and recognizes `GROK_API_KEY` when `XAI_API_KEY` is absent.
 
-### Fixed
+### Documentation and tooling
 
-- Invalid token counts no longer invalidate successful results. When a provider omits the total, Batchwork calculates it only if both input and output counts are available.
-- The homepage now lists all eight providers and workloads. The CLI reference uses Azure OpenAI for text and xAI for video.
+- Reworked the [guides and API reference](https://batchwork.ajanraj.com/docs), including examples for all eight workloads, resuming jobs, handling webhook retries and interpreting usage.
+- Updated the Python, demo and documentation dependencies, moved the site to Blume 2 and added Python 3.15 to CI alongside 3.11 and 3.14.
 
 ## [0.3.0] - 2026-09-20
 

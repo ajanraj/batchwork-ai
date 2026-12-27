@@ -1,32 +1,34 @@
 ---
 title: Public API
-description: "Public API reference for the Batchwork client, jobs, models, server primitives, stores, helpers, and typed error types."
+description: "Look up the Batchwork Python client, submission methods, job lifecycle, request and result models, polling, storage and exceptions."
 ---
 
-Import the supported surface from `batchwork`. Server and store names are also available from `batchwork.server` and `batchwork.stores`.
+Import public names from `batchwork`. You can also import server and store types from `batchwork.server` and `batchwork.stores`.
 
 ## Client
 
 ### `Batchwork`
 
-The async client accepts optional `credentials`, `http_client`, `media_resolver`, and `timeout` arguments. Prefer `async with Batchwork() as client`; an injected HTTPX client remains caller-owned.
+Use `async with Batchwork() as client` to close the client when you’re done. The constructor accepts `credentials`, `http_client`, `media_resolver` and `timeout`. If you pass an HTTPX client, close it yourself.
+
+The submission methods take keyword arguments. For example, call `await client.batch(model=model, requests=requests)`.
 
 | Method | Return behavior |
 | --- | --- |
-| `await batch(model, requests, ...)` | `BatchJob` for text/messages |
-| `await batch_embeddings(model, requests, ...)` | `BatchJob` for embeddings |
-| `await batch_images(model, requests, ...)` | `BatchJob` for images |
-| `await batch_image_edits(model, requests, ...)` | `BatchJob` for image edits |
-| `await batch_moderations(model, requests, ...)` | `BatchJob` for moderations |
-| `await batch_transcriptions(model, requests, ...)` | `BatchJob` for transcriptions |
-| `await batch_translations(model, requests, ...)` | `BatchJob` for translations |
-| `await batch_videos(model, requests, ...)` | `BatchJob` for videos |
+| `await batch(*, model, requests, ...)` | `BatchJob` for text/messages |
+| `await batch_embeddings(*, model, requests, ...)` | `BatchJob` for embeddings |
+| `await batch_images(*, model, requests, ...)` | `BatchJob` for images |
+| `await batch_image_edits(*, model, requests, ...)` | `BatchJob` for image edits |
+| `await batch_moderations(*, model, requests, ...)` | `BatchJob` for moderations |
+| `await batch_transcriptions(*, model, requests, ...)` | `BatchJob` for transcriptions |
+| `await batch_translations(*, model, requests, ...)` | `BatchJob` for translations |
+| `await batch_videos(*, model, requests, ...)` | `BatchJob` for videos |
 | `await get_batch(ref)` | Resumed `BatchJob` |
 | `get_batch_results(ref)` | Async iterator of `BatchResult` |
 | `await cancel_batch(ref)` | `None` |
 | `await aclose()` | Closes client-owned resources |
 
-`get_batch_results()` is consumed with `async for`; do not await it directly.
+Use `async for result in client.get_batch_results(ref)` to read the iterator.
 
 ## Jobs
 
@@ -40,25 +42,25 @@ The async client accepts optional `credentials`, `http_client`, `media_resolver`
 | `await collect()` | `list[BatchResult]` |
 | `await cancel()` | Snapshot retrieved after requesting cancellation |
 
-`wait()` itself returns an awaitable. `poll_interval` must be a positive finite number; `timeout` must be finite and non-negative when provided. Invalid values raise `ValueError`, while timeout expiration raises `BatchTimeoutError`. See [Jobs](/docs/guides/jobs) and [Results](/docs/guides/results) for lifecycle details.
+Use a positive, finite `poll_interval` and a finite, non-negative `timeout`, or omit the timeout to wait indefinitely. Invalid values raise `ValueError`. If the deadline passes, `wait()` raises `BatchTimeoutError` and the provider job keeps running. See [Jobs](/docs/guides/jobs) and [Results](/docs/guides/results).
 
-`wait()` retries transient provider status reads within its local deadline. Direct `poll()` calls remain single-attempt operations.
+During `wait()`, the client retries temporary status failures within your deadline. Each `poll()` makes one attempt.
 
 ## Models and providers
 
-String models require `provider/model` form. `gemini` aliases `google`, and `togetherai` aliases `together`. String xAI models use `ModelKind.RESPONSES`; other providers default to `ModelKind.CHAT`.
+Use `provider/model`. The aliases `gemini` and `togetherai` select `google` and `together`. The default model kind is `ModelKind.RESPONSES` for xAI and `ModelKind.CHAT` for other providers.
 
-`ModelSpec` selects `provider`, `model_id`, and an explicit `ModelKind` of `CHAT`, `RESPONSES`, or `COMPLETION`. See [Configuration](/docs/configuration#models) for examples and the supported modality matrix.
+Use `ModelSpec` to set `provider`, `model_id` and optionally `kind`. Choose `CHAT`, `RESPONSES` or `COMPLETION` when the provider supports that endpoint. For example, `ModelSpec(provider=BatchProvider.XAI, model_id="grok-4.3", kind=ModelKind.CHAT)` selects xAI Chat Completions. See [Configuration](/docs/configuration#models).
 
 ## Requests and configuration
 
 - `BatchRequest` accepts exactly one of `prompt` or `messages`, plus generation settings inherited from `BatchRequestSettings` (`BatchDefaults`).
-- `BatchEmbeddingRequest` extends `BatchEmbeddingRequestSettings` with `value` and optional `custom_id`. Embedding settings include canonical optional `dimensions` and provider options; `BatchEmbeddingDefaults` applies those settings only when a request omits them.
+- `BatchEmbeddingRequest` adds `value` and an optional `custom_id` to `BatchEmbeddingRequestSettings`. Use `BatchEmbeddingDefaults` for a common `dimensions` value and provider options. An item can override those settings.
 - `BatchImageRequest` and `BatchImageDefaults` configure provider-supported image batches.
 - `BatchImageEditRequest` and `BatchImageEditDefaults` configure image edits, with `BatchImageFileRef`/`BatchImageUrlRef` source and mask references.
-- `BatchModerationRequest` configures moderation items (a `value`, `image_urls`, or both); it has no defaults type.
+- `BatchModerationRequest` requires `value`, `image_urls` or both. Set them on each request.
 - `BatchTranscriptionRequest`/`BatchTranscriptionDefaults` and `BatchTranslationRequest`/`BatchTranslationDefaults` configure hosted-URL audio work.
-- `BatchVideoRequest` and `BatchVideoDefaults` configure xAI video generation.
+- `BatchVideoRequest` and `BatchVideoDefaults` configure xAI video generation, edits and extensions. See [Video generation](/docs/modalities/videos) for file IDs and URLs.
 - `ProviderCredentials` contains an API key, base URL, and headers.
 - `BatchLimits` bounds request count, serialized request bytes, and upload bytes.
 
@@ -68,12 +70,12 @@ Tools use `FunctionTool` or `ProviderDefinedTool`, with `ToolChoice`, `NamedTool
 
 All public models are frozen, reject unknown fields, and accept snake_case or camelCase input.
 
-`Batchwork` submissions validate canonical settings and provider options against the selected provider before upload. The lower-level builders in `batchwork.body` retain their explicit `strict` control for compatibility; the public client does not expose a permissive validation mode.
+The client checks shared settings and provider options before upload. Only the lower-level builders in `batchwork.body` let you choose the `strict` setting.
 
 ## Results and state
 
 - `BatchSnapshot` contains provider status, counts, timestamps, and raw state.
-- `BatchResult` contains `custom_id`, normalized status, raw response, and any normalized text, embedding, images, moderation, segments, videos, usage, or error.
+- `BatchResult` gives you the `custom_id`, item status and provider response. The fields `text`, `embedding`, `images`, `moderation`, `segments`, `videos`, `usage` and `error` depend on the request and its outcome.
 - `BatchRef` identifies an existing batch without retaining a client.
 - `BatchImage`, `BatchModeration`, `BatchTranscriptionSegment`, `BatchVideo`, `BatchUsage`, `BatchRequestCounts`, and `BatchResultError` describe normalized output details.
 
@@ -81,11 +83,11 @@ State names include `BatchProvider`, `BatchStatus`, `BatchResultStatus`, and the
 
 ## Media
 
-`DefaultMediaResolver` implements the default local-file, HTTPS, and inline-media policy. Raw strings are classified as HTTP(S), data URL, strict base64, then a path relative to its configured base directory. Applications may inject a `MediaResolver`; successful resolutions return `ResolvedMedia`. `ProviderFileReference` and tagged file-data types represent provider-owned or explicitly typed media sources. See [Security](/docs/guides/security#remote-media) for file, SSRF, redirect, and size boundaries.
+When you supply a string, `DefaultMediaResolver` checks for an HTTP(S) URL, a data URL and strict base64, in that order. Otherwise it treats the string as a path relative to its base directory. You can supply a custom `MediaResolver` that returns `ResolvedMedia`. Use `ProviderFileReference` or tagged file data for a file the provider already holds. See [Security](/docs/guides/security#remote-media) for URL, redirect and size checks.
 
 ## Server and stores
 
-The server surface includes `BatchPoller`, `TrackTarget`, `TrackedBatch`, `TickResult`, `TickFailure`, `BatchWebhookEvent`, `WebhookResponse`, callback and credential protocols, signed-webhook helpers, replay-store protocols, URL validation, and `PinnedWebhookTransport`.
+Use `BatchPoller` and `TrackTarget` to watch jobs. A store holds `TrackedBatch` records. Each tick returns a `TickResult` with any `TickFailure` entries. The webhook helpers work with `BatchWebhookEvent` and `WebhookResponse`. The package also exports callback and credential types, replay stores, URL checks and `PinnedWebhookTransport`.
 
 Stores include `BatchStore`, `MemoryBatchStore`, `RedisBatchStore`, `create_memory_store()`, and `create_redis_store()`. See [Polling and webhooks](/docs/guides/server), [Stores](/docs/guides/stores), and [Security](/docs/guides/security).
 
@@ -99,13 +101,15 @@ Stores include `BatchStore`, `MemoryBatchStore`, `RedisBatchStore`, `create_memo
 
 ## Errors
 
-`BatchworkError` is the package base error and covers request validation, provider HTTP failures, and provider results that are not ready. Narrower exported errors include:
+Catch `BatchworkError` for package errors such as a failed provider request or results that aren’t ready. Use a more specific exception when your next step depends on the cause.
 
-- `BatchTimeoutError`: `wait()` exceeded its timeout.
-- `BatchClosedError`: an operation used a closed client or job.
-- `UnsupportedProviderError`: unknown provider or unsupported modality.
-- `MissingDependencyError`: an optional integration is unavailable.
-- `MediaResolutionError`: remote or inline media could not be resolved safely.
-- `BatchStateError`: exported for invalid batch-state operations.
+| Exception | When to expect it |
+| --- | --- |
+| `BatchTimeoutError` | The local wait exceeded its timeout. |
+| `BatchClosedError` | The client that owns the job has closed. |
+| `UnsupportedProviderError` | The provider is unknown or doesn’t support the task. |
+| `MissingDependencyError` | An optional integration is missing. |
+| `MediaResolutionError` | Batchwork couldn’t read or fetch the media safely. |
+| `BatchStateError` | The package exports this for invalid operations on a job. |
 
-Invalid `wait()` timing arguments raise the standard `ValueError`, not a `BatchworkError` subclass.
+Invalid timing arguments to `wait()` raise the standard `ValueError`. Pydantic also validates request models when you construct them.

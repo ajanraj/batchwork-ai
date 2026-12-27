@@ -1,9 +1,9 @@
 ---
 title: xAI
-description: "xAI text and image batches in Batchwork with file upload, paginated result retrieval, and the unified typed client."
+description: "Run xAI text, image and video batches. Reuse files you’ve uploaded to xAI and save the results before their URLs expire."
 ---
 
-xAI combines a file-backed submission with a paginated results API. String models use the Responses request shape; image models use `/v1/images/generations`.
+xAI accepts a JSONL file and returns results one page at a time. You can use a file you’ve already uploaded to xAI as an input to an image edit or video job.
 
 ## At a glance
 
@@ -11,12 +11,12 @@ xAI combines a file-backed submission with a paginated results API. String model
 | --- | --- |
 | Output modalities | Text, image generation, image edits, and video |
 | Text inputs | Messages, tools, images, file URLs, provider file IDs |
-| Endpoints | `/v1/responses`, `/v1/images/generations`, `/v1/images/edits`, `/v1/videos/*` |
+| Endpoints | `/v1/responses`, `/v1/chat/completions`, `/v1/images/generations`, `/v1/images/edits`, `/v1/videos/*` |
 | Submission | JSONL file upload, then `/batches` |
 | Results | Paginated `/batches/{id}/results` endpoint |
 | Batch metadata | Rejected locally |
 | Webhooks | Managed polling only |
-| Credential | `XAI_API_KEY` |
+| Credential | `XAI_API_KEY`, then `GROK_API_KEY` |
 | Default base URL | `https://api.x.ai/v1` |
 
 ## Text example
@@ -26,12 +26,12 @@ from batchwork import BatchRequest, Batchwork
 
 async with Batchwork() as client:
     job = await client.batch(
-        model="xai/grok-4",
-        requests=[BatchRequest(custom_id="summary", prompt="Summarize this report.")],
+        model="xai/grok-4.3",
+        requests=[BatchRequest(custom_id="summary", prompt="Summarize in five words. Deliveries fell after a week of snow.")],
     )
 ```
 
-String xAI models automatically use Responses serialization.
+The default endpoint is Responses. For Chat Completions, pass `--endpoint chat-completions` or set `kind=ModelKind.CHAT` on a `ModelSpec`. Keep Responses for hosted tools and document attachments.
 
 ## Image generation
 
@@ -39,7 +39,7 @@ String xAI models automatically use Responses serialization.
 from batchwork import BatchImageRequest
 
 job = await client.batch_images(
-    model="xai/grok-imagine-image",
+    model="xai/grok-imagine-image-2.0",
     requests=[
         BatchImageRequest(
             custom_id="city",
@@ -51,26 +51,26 @@ job = await client.batch_images(
 )
 ```
 
-Generic `n` and `aspect_ratio` are supported. Generic `size` and `seed` are not serialized. xAI provider options include output format, sync mode, resolution, quality, user, and provider-level aspect ratio.
+Set `n` for the number of images and `aspect_ratio` for their shape. Try `9:19.5` for a phone wallpaper, `5:2` for a banner, or `auto` to let the model decide. Set `quality` to `auto`, `low` or `medium` on Grok Imagine Image 2.0.
 
 ## Image editing
 
 ```python
-from batchwork import BatchImageEditRequest, BatchImageUrlRef
+from batchwork import BatchImageEditRequest, BatchImageFileRef
 
 job = await client.batch_image_edits(
-    model="xai/grok-imagine-image",
+    model="xai/grok-imagine-image-2.0",
     requests=[
         BatchImageEditRequest(
             custom_id="recolor",
             prompt="Replace the wall color with deep green.",
-            images=[BatchImageUrlRef(image_url="https://example.com/bike.png")],
+            images=[BatchImageFileRef(file_id="file_your_upload_id")],
         )
     ],
 )
 ```
 
-xAI edits accept image URLs only: `file_id` references, `mask`, and canonical `size` are rejected locally; use `provider_options["xai"]["aspect_ratio"]` instead. See [Image editing](/docs/modalities/image-edits).
+Replace the example ID with one from your xAI Files account. You can mix `file_id` and `image_url` references in a single edit. Use exactly one per source image. Omit `mask` and `size`. To set the shape, use `provider_options["xai"]["aspect_ratio"]`. See [Image editing](/docs/modalities/image-edits).
 
 ## Video generation
 
@@ -78,7 +78,7 @@ xAI edits accept image URLs only: `file_id` references, `mask`, and canonical `s
 from batchwork import BatchVideoRequest
 
 job = await client.batch_videos(
-    model="xai/grok-imagine-video",
+    model="xai/grok-imagine-video-1.5",
     requests=[
         BatchVideoRequest(
             custom_id="clip-1",
@@ -91,7 +91,9 @@ job = await client.batch_videos(
 )
 ```
 
-Prompts target `/v1/videos/generations`; `provider_options["xai"]` keys `videoUrl`, `mode`, `referenceImageUrls`, `resolution`, and `imageUrl` route lines to `/v1/videos/edits` and `/v1/videos/extensions` or supply a start image. Results land on `result.videos` as signed URLs expiring about one hour after completion. See [Video generation](/docs/modalities/videos).
+To start a video from an image, set `imageUrl` or `imageFileId`. To edit a clip, supply `videoUrl` or `videoFileId`. To extend it, also set `mode` to `extend-video`. Choose one source for each input. For a reference video, `referenceImageUrls` and `referenceImageFileIds` can supply up to seven images in total.
+
+Read the signed URLs from `result.videos` and download them promptly. They can expire about an hour after completion. See [Video generation](/docs/modalities/videos) for modes, `resolution` and endpoint details.
 
 ## Lifecycle
 
@@ -102,35 +104,36 @@ Prompts target `/v1/videos/generations`; `provider_options["xai"]` keys `videoUr
 5. `results()` requests up to 100 records per page and follows `pagination_token`, with a 10,000-page safety ceiling.
 6. `cancel()` calls `/batches/{id}:cancel`.
 
-Batch status is normalized from xAI request counts: pending work is in progress; all-canceled work is canceled; otherwise a batch with no pending requests is completed, even if some items errored.
+Batchwork reports the job as in progress while requests are pending. If xAI canceled every request, the job is canceled. Otherwise, once no requests remain, the job is complete. Check each result for errors.
 
-## Responses translation
+## Text and image options
 
-xAI options include log probabilities, reasoning effort/summary, storage, includes, previous response ID, tools, and tool choice. Setting `store=False` automatically includes encrypted reasoning content. Function schemas have `additionalProperties: false` removed recursively where xAI requires it.
+Both text endpoints accept `logprobs`, `topLogprobs` and `reasoningEffort`. On models that support token probabilities, set `topLogprobs` to an integer from 0 to 8. You can also pass that count as `logprobs` or use a boolean. [Grok 4.20 and newer models](https://docs.grok.com/developers/models) ignore both probability settings.
 
-Text inputs can include images plus supported file URLs and provider file IDs. Inline images are supported; inline generic file data is not serialized as an xAI input file.
+Batchwork rejects frequency and presence penalties, stop sequences and `top_k` for xAI.
 
-## CLI capability contract
+Responses also accepts `include` (an array), `previousResponseId`, `reasoningSummary` and `store` (a boolean). Setting `store` to `false` requests encrypted reasoning content. Batchwork removes `additionalProperties: false` from function schemas where xAI requires it. You can send images inline. For documents, supply a file URL or a provider file ID.
 
-Only `responses` is a valid explicit text `--endpoint`. Exact text request-root option keys are `include`, `logprobs`, `previousResponseId`, `reasoningEffort`, `reasoningSummary`, `store`, and `topLogprobs`. `include` is an array, `store` is boolean, `logprobs` is boolean or a non-negative integer, and `topLogprobs` is an integer from 0 through 8. Canonical frequency/presence penalties, stop sequences, and `top_k` are unsupported.
+Image generation accepts `aspect_ratio`, `output_format`, `quality`, `resolution`, `sync_mode` and `user`. Choose either `--aspect-ratio` or the provider option. Skip `seed` and `size`. Unknown text or image generation options, invalid values and batch metadata fail before upload.
 
-Exact image option keys are `aspect_ratio`, `output_format`, `quality`, `resolution`, `sync_mode`, and `user`. Provider `aspect_ratio` collides with canonical `aspect_ratio`. Generic image `seed` and `size` are unsupported. Unknown keys and invalid values fail local preflight. Submission-level batch metadata is unsupported and rejected before file upload. Package hard bounds are 50,000 requests, 20 MiB per request, and 200 MiB aggregate, subject to lower xAI/model limits.
+By default, Batchwork limits uploads to 50,000 requests, 20 MiB per request and 200 MiB per file. Your xAI model may have lower limits.
 
 ## Results
 
-Text results normalize output text and usage. Image normalization accepts `data`, a `url`, or both. The serializer requests base64-oriented image output, but provider-returned URLs may be signed and short-lived; consume them promptly.
+For text, check `result.text` and `result.usage`. For images, Batchwork requests base64 data, but xAI can return `data`, a signed `url`, or both. Save any hosted images before the links expire.
 
-Errors may arrive through top-level `error_message` or nested error data. Successful results retain the selected completion object in `result.response`; errored results retain the raw result item.
+If an item fails, Batchwork reads the top-level `error_message` or nested error and keeps the original item in `result.response`. Successful items keep the completion object there.
 
-Result pagination rejects continuation-token cycles and duplicate result IDs. It processes at most 10,000 pages, then raises a non-retryable provider protocol error before requesting page 10,001. Errors report safely consumed page and record counts without exposing continuation tokens.
+Batchwork stops on duplicate result IDs or repeated page tokens. It also stops after 10,000 pages. The error tells you how many pages and records it read without exposing the tokens. Retrying the same pagination error won’t fix it.
 
 xAI does not support embeddings through Batchwork.
 
 ## Official references
 
-- [xAI Batches API](https://docs.x.ai/developers/rest-api-reference/inference/batches)
-- [xAI Responses API](https://docs.x.ai/developers/model-capabilities/text/generate-text)
-- [xAI image generation](https://docs.x.ai/developers/model-capabilities/images/generation)
-- [xAI pricing](https://docs.x.ai/developers/pricing)
+- [xAI Batches API](https://docs.grok.com/developers/advanced-api-usage/batch-api)
+- [xAI Responses API](https://docs.grok.com/developers/model-capabilities/text/generate-text)
+- [xAI image generation](https://docs.grok.com/developers/model-capabilities/images/generation)
+- [Stored images and videos](https://docs.grok.com/developers/model-capabilities/imagine/files/inputs)
+- [xAI pricing](https://docs.grok.com/developers/pricing)
 
 See [Image generation](/docs/modalities/images), [Results](/docs/guides/results), and [Provider overview](/docs/providers).

@@ -1,9 +1,9 @@
 ---
 title: Command-line interface
-description: "Use the batchwork CLI to install, submit, monitor, recover, and automate provider-native batch jobs with agent-friendly JSON output."
+description: "Submit a file of prompts, check progress and token counts, resume a saved job or stream JSONL results to a script with the Batchwork CLI."
 ---
 
-The `batchwork` command lets you submit and manage provider-native batches from the terminal, with no Python required. It works one batch at a time, uses the same canonical request models as the Python API across all eight modalities, and produces stable JSON output that scripts and coding agents can rely on. It is not a scheduler or multi-batch workflow engine.
+Use `batchwork submit` if you want to close your terminal while a job runs. Use `batchwork run` if you want to wait and read the results in one command. Both work with the same eight request types as the Python client. Each command handles one batch.
 
 ## Installation
 
@@ -12,7 +12,7 @@ uv tool install batchwork-ai
 batchwork --version
 ```
 
-To run it once without installing:
+You can also try the CLI without installing it permanently.
 
 ```console
 uvx --from batchwork-ai batchwork --help
@@ -22,104 +22,117 @@ Batchwork requires Python 3.11 or newer. Help, version, and shell completion do 
 
 ## Human quick start
 
-Each non-whitespace line in text input becomes one prompt:
+Start with two short prompts, one per line. Replace the example key with your own. The `submit` command creates a real job that your provider may charge for.
 
 ```console
 export OPENAI_API_KEY="..."
-printf 'Summarize the release notes.\nClassify this support request.\n' > prompts.txt
+printf 'Name the capital of Japan.\nName the capital of Peru.\n' > prompts.txt
 
-batchwork submit text prompts.txt --model openai/gpt-5
+batchwork submit text prompts.txt --model openai/gpt-6-luna
 batchwork list
+```
+
+Copy the `bw_...` record ID from the output and use it in place of `BW_RECORD_ID` below. If the wait times out, you can run `wait` again with that ID.
+
+```console
 batchwork status BW_RECORD_ID
 batchwork wait BW_RECORD_ID --timeout 2h
 batchwork results BW_RECORD_ID
 ```
 
-Use the immutable `bw_...` record ID printed by submission for durable automation. A local name is a convenience alias, not canonical identity.
+You can give a job a local name to make it easier to find. In scripts, keep the permanent record ID.
 
 ## Agent quick start
 
-Coding agents and pipelines get the same lifecycle with deterministic machine output. The [Agent Skill](/docs/installation#install-the-agent-skill) teaches this contract to agents automatically. Global controls are root-only and must precede the command:
+The [Agent Skill](/docs/installation#install-the-agent-skill) covers safe submissions and recovery. For a script or agent, select a machine output mode explicitly. Put global flags such as `--jsonl` and `--quiet` before `run`.
 
 ```console
 batchwork --jsonl --quiet run text requests.jsonl \
-  --model openai/gpt-5
+  --model openai/gpt-6-luna
 ```
 
-Capture stdout, stderr, and the process exit status separately. stdout contains only requested data. stderr contains progress, diagnostics, and one structured error envelope. Validate `schema_version == 1` and dispatch on `type`; do not parse human prose.
+Read stdout, stderr and the exit code separately. Stdout contains the requested data. Progress, diagnostics and any structured error go to stderr. Check `schema_version == 1` and branch on `type`. Human output can change.
 
-For streaming `run`, retain the first `job` envelope immediately. If incremental complete lines are unavailable, use bounded `--json` `submit`, then `wait`, then `results`; do not build a polling or retry loop around the CLI.
+Save the first `job` record as soon as you see it. If your environment can’t read lines while the process runs, use `--json submit` to capture the ID first. Then call `wait` and `results`. The CLI handles polling.
 
 ## Command selection
 
-| Goal | Command | Network or mutation behavior |
+| Goal | Command | What happens |
 | --- | --- | --- |
-| Create and return | `submit {text,embeddings,images,image-edits,moderations,transcriptions,translations,videos} SOURCE` | One provider submission |
-| Create through retrieval | `run {text,embeddings,images,image-edits,moderations,transcriptions,translations,videos} SOURCE` | Submit → wait → results |
-| Observe once | `status JOB` | One safe status refresh |
-| Wait locally | `wait JOB` | Polls safe reads until terminal/timeout |
-| Retrieve once | `results JOB` | One refresh, then one terminal retrieval |
+| Submit and leave | `submit TASK SOURCE` | Creates one provider job |
+| Wait for answers | `run TASK SOURCE` | Submits, waits and retrieves results |
+| Check progress | `status JOB` | Refreshes the status once |
+| Wait for completion | `wait JOB` | Polls until the job finishes or the wait times out |
+| Read results | `results JOB` | Refreshes the job and retrieves finished items |
 | Cancel | `cancel JOB` | At most one cancellation request |
-| Inspect local jobs | `list` | Registry only; no provider scan |
+| Find a saved job | `list` | Reads the local registry offline |
 | Remove local metadata | `forget JOB` | Never changes remote work |
 | Preview/commit cleanup | `prune --older-than DURATION [--yes]` | Local records only |
 | Inspect config | `config {path,validate,show}` | Never reads credential values |
-| Check/reset registry | `registry check`, `registry reset --backup` | Local continuity only |
+| Check or reset the registry | `registry check`, `registry reset --backup` | Inspects local records or backs them up and starts a fresh registry |
 
-`run` emits accepted identity before waiting. Timeout, interruption, termination, broken pipe, output failure, and registry failure never cancel the provider job.
+Replace `TASK` with `text`, `embeddings`, `images`, `image-edits`, `moderations`, `transcriptions`, `translations` or `videos`.
+
+`run` prints the accepted job ID before waiting. The provider job continues if the command times out, stops on a signal, loses its output pipe or fails to write the registry.
 
 ## Selectors
 
-Lifecycle `JOB` accepts:
+You can refer to a job by its case-sensitive local name, its `bw_` record ID followed by 32 lowercase hexadecimal characters, or a direct reference such as `openai:batch_123`. If you only have a provider job ID, supply `--provider` with the command.
 
-- a case-sensitive local alias;
-- immutable local record ID `bw_` plus 32 lowercase hexadecimal characters;
-- direct `provider:provider-job-id`;
-- a bare provider job ID with command-local `--provider`.
+A saved job uses its original endpoint and credential variable names. For a direct reference, specify the original connection settings yourself. An ID alone doesn’t identify an account or gateway. Save the `routing_fingerprint` alongside the provider reference in machine output.
 
-Never infer provider, endpoint, account, or credential variable from an ID. Registered jobs retain an immutable non-secret routing fingerprint and use their persisted route by default. Direct operations bypass registry mutation. `--save` adopts a successful direct operation; `--name` requires `--save`.
-
-If local continuity is unavailable, direct provider references remain usable. Preserve `routing_fingerprint` from machine output for route-complete unregistered identity.
+A direct command works without a registry. Add `--save` to register the job after a successful operation, or `--save --name NAME` to give it a local name at the same time.
 
 ## Input formats
 
-Creation accepts one regular file or `-` for stdin:
+Supply one regular file or use `-` for stdin. The filename extension selects the format. For stdin or an unfamiliar extension, pass `--format` explicitly.
 
-- `json`: one canonical request object or non-empty array;
-- `jsonl`: one canonical request object per non-empty line;
-- `csv`: documented scalar fields only;
-- `text`: one prompt, value, hosted audio URL, or video prompt per non-whitespace line (not supported for image edits).
+| Format | Contents |
+| --- | --- |
+| `json` | One request object or a nonempty array of requests |
+| `jsonl` | One request object per nonblank line |
+| `csv` | The columns listed in the guide for that task |
+| `text` | One prompt, value or hosted audio URL per nonblank line. Image edits require structured input. |
 
-Known extensions select a format. stdin and unknown extensions require `--format`; Batchwork never sniffs content. JSON and JSONL map directly to the selected modality's canonical request type (`BatchRequest`, `BatchEmbeddingRequest`, `BatchImageRequest`, `BatchImageEditRequest`, `BatchModerationRequest`, `BatchTranscriptionRequest`, `BatchTranslationRequest`, or `BatchVideoRequest`). The entire source is parsed, normalized, and validated before provider work. Errors identify JSON index, JSONL line, CSV row/column, or text line.
+JSON and JSONL use the fields from the corresponding [Python request type](/docs/api). For example, save these two lines as `requests.jsonl` to use the agent quick start above.
 
-Explicit `custom_id` values are preserved. Missing IDs become `request-0`, `request-1`, and so on. Duplicate and explicit/generated collisions fail locally. Correlate results by `custom_id`, never output order.
+```jsonl
+{"custom_id":"jp","prompt":"Name the capital of Japan."}
+{"custom_id":"pe","prompt":"Name the capital of Peru."}
+```
 
-Recognized structured media paths resolve from the source file's parent, or the current directory for stdin, and are frozen during preflight. Path handling never rewrites ordinary prompts, tool arguments, image prompts, or provider options.
+Batchwork checks the whole file before submission. An error points to the JSON index, JSONL line, CSV row and column, or text line. Missing IDs become `request-0`, `request-1` and so on. Duplicate IDs fail locally, including an explicit ID that matches a generated one. Match results by `custom_id` because answers can arrive out of order.
+
+Relative media paths start at the source file’s directory, or the current directory for stdin. Batchwork reads the referenced media during validation. It leaves ordinary prompts, tool arguments and provider options alone.
 
 ## Defaults and provider options
 
-Modality flags are batch defaults beneath non-null per-record canonical values:
+Flags set defaults for the whole batch. A non-null value on a request overrides the corresponding default.
 
-- Text: `--system`, `--max-output-tokens`, sampling/penalty controls, repeatable `--stop`, literal `--tool-choice`, and `--endpoint`.
-- Embeddings: `--dimensions`.
-- Images: `--n`, `--aspect-ratio`, `--seed`, and `--size`.
-- Image edits: `--n` and `--size`; masks are per-request only.
-- Moderations: none.
-- Transcriptions: `--language` and repeatable `--timestamp-granularity`.
-- Translations: repeatable `--timestamp-granularity`.
-- Videos: `--aspect-ratio`, `--duration`, and `--resolution`.
+| Task | Available defaults |
+| --- | --- |
+| Text | `--system`, `--max-output-tokens`, sampling and penalty settings, repeatable `--stop`, `--tool-choice` and `--endpoint` |
+| Embeddings | `--dimensions` |
+| Images | `--n`, `--aspect-ratio`, `--seed` and `--size` |
+| Image edits | `--n` and `--size`. Supply masks per request. |
+| Moderation | Set values on each item |
+| Transcription | `--language` and repeatable `--timestamp-granularity` |
+| Translation | Repeatable `--timestamp-granularity` |
+| Video | `--aspect-ratio`, `--duration` and `--resolution` |
 
-Use repeatable `--batch-metadata KEY=VALUE` only for non-secret provider-retained metadata. Provider option keys are exact and case-sensitive. Inline `--provider-options` accepts the selected provider's inner JSON object; prefer `--provider-options-file` for nested values. Command options form a shallow base and record keys win. Unknown keys fail except Together's documented passthrough; canonical/provider collisions always fail.
+For provider-specific options, pass the inner JSON object to `--provider-options` or store it in a file and use `--provider-options-file`. The CLI merges top-level keys. A request that supplies a nested object replaces that whole object. Check the [provider page](/docs/providers) for exact key names. Together forwards extra text options. Other providers reject unknown text options. Set each value only once to avoid conflicts between flags and provider options.
 
-The soft volume gate requires explicit `--allow-large-batch` above 10,000 requests, 50 MiB serialized upload, 100 requested images, or 20 requested videos. It does not bypass hard package/provider limits.
+Use `--batch-metadata KEY=VALUE` for non-secret labels your provider can retain. Repeat the flag to set several labels.
+
+If a batch exceeds 10,000 requests, 50 MiB of serialized data, 100 images or 20 videos, check the cost and add `--allow-large-batch` to proceed. This flag can’t raise [upload limits](/docs/configuration#limits).
 
 ## Output modes
 
-`--human`, `--json`, and `--jsonl` are mutually exclusive root options. Without one, interactive stdout selects human output; redirected bounded commands select JSON; redirected `run` and `results` select JSONL. Agents and scripts should always choose explicitly.
+Choose one global output flag. Without one, the CLI shows human-readable output on a terminal. When you redirect stdout, `run` and `results` default to `--jsonl` and other commands default to `--json`. Specify `--human` if you want the terminal view in a file.
 
-Human output keeps selectors copyable and suppresses vectors, inline image data, complete signed URLs, provider bodies, and secrets. `--quiet` suppresses progress and non-essential warnings, never errors. `--progress` may force wait/run progress on redirected stderr.
+The terminal view keeps IDs easy to copy and hides vectors, inline image data, complete signed URLs, provider response bodies and secrets. Use `--quiet` to hide progress and nonessential warnings. Errors still appear. Use `--progress` to see progress on redirected stderr during `run` and `wait`.
 
-Machine output uses schema version 1, snake_case keys, UTC timestamps, finite JSON numbers, and lossless provider-owned nested JSON. See [CLI machine schema](/docs/reference/cli-machine-schema) for the generated schema and a credential-free example of every envelope/error.
+Machine output uses schema version 1, snake_case keys, UTC timestamps and finite JSON numbers. Nested provider JSON stays intact. See the [CLI machine schema](/docs/reference/cli-machine-schema) for the schema and sample records.
 
 ### Token usage
 
@@ -136,26 +149,24 @@ Use `batchwork --human list` to see saved counts without contacting a provider. 
 
 ## Exits
 
-Stable process categories are: 0 success, 1 internal, 2 usage/input/preflight, 3 configuration/credentials, 4 provider rejection, 5 provider availability/protocol, 6 unsuccessful job/item state, 7 local wait timeout, 8 local state/output, 130 interruption, and 143 termination. See [CLI machine errors](/docs/guides/cli-exits) for every symbolic code.
-
-`status` exits 0 when observation succeeds regardless of job outcome. `wait` exits 0 only for completed. `results` can emit useful complete items and then exit 6.
+An exit code of 0 means the command succeeded. For `status`, it means the CLI retrieved the status, even if the job failed. For `wait`, it means the job completed. A `results` command can print successful items and then exit 6 because other items failed. See [CLI machine errors](/docs/guides/cli-exits) for the full list.
 
 ## Recovery
 
-Never automatically retry a failed command. In particular, do not retry submission, upload, batch creation, cancellation, registry mutation, or an acceptance-ambiguous operation. `error.retryable` means a later invocation may be safe after conditions change; it does not authorize a loop.
+If `submission_outcome` is `unknown`, check the provider account before submitting again. A second submission can create another billable job. If the provider accepted the job but the CLI couldn’t save it, use the direct reference printed before the error. You can register it later with `--save`.
 
-When `submission_outcome` is `unknown`, do not blindly resubmit because duplicate provider cost is possible. When acceptance succeeded but registry insertion failed, Batchwork emits the direct provider reference before the local-state error; resume through that reference and adopt later only with explicit `--save`.
+Avoid automatic retries of uploads, submissions, cancellations or registry changes. The `error.retryable` field tells you a later attempt may work after conditions change. Check what happened first.
 
-After partial JSONL output, preserve complete records and replay from the beginning only when directed. Deduplicate by canonical job identity plus `custom_id`.
+If a JSONL stream stops early, keep the complete lines. If you choose to retrieve the results again, read from the beginning and deduplicate by job ID and `custom_id`. Include the provider and routing fingerprint for jobs without a local record ID.
 
 ## Explicit image output
 
-Image results remain in machine output unless `--output-dir` is explicit:
+Use `--output-dir` on `run` or `results` when you want the CLI to save image files.
 
 ```console
 batchwork --json results BW_RECORD_ID --output-dir ./generated-images
 ```
 
-The target must be absent or an empty non-symlink directory before remote work. Batchwork writes images and `manifest.json` atomically, never overwrites, and preserves completed files after later failure. Inline data wins over a returned URL. Downloads are bounded HTTPS fetches that never forward provider credentials or configured headers. See [Image generation](/docs/modalities/images).
+Choose a new directory or an empty one that isn’t a symlink. Batchwork writes images and `manifest.json` atomically. It won’t overwrite files, and it keeps completed images if a later download fails. It uses inline data first. For a URL, it makes a size-limited HTTPS request without your provider credentials or configured headers. See [Image generation](/docs/modalities/images).
 
-`--output-dir` is images-only. Video results are signed URLs that expire about one hour after completion and are never materialized; audio inputs for transcriptions and translations must be hosted URLs.
+For video jobs, save the signed URLs from machine output and download the clips yourself before the links expire, typically in about an hour. For transcription and translation, use hosted audio URLs as input.

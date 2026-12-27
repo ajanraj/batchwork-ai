@@ -1,25 +1,25 @@
 ---
 title: Video generation
-description: "Generate, edit, extend, and reference videos through xAI Grok Imagine batch endpoints with Batchwork's signed-URL video results."
+description: "Generate, edit or extend Grok Imagine videos with xAI. Use uploaded files or URLs and save each clip before its signed link expires."
 ---
 
-Batchwork supports video batches through xAI (Grok Imagine). Selecting any other provider raises `UnsupportedProviderError` before a network request.
+Use xAI’s Grok Imagine to make a clip from a prompt, start from a still image, or edit an existing video. Plan to download the results soon after the job finishes.
 
 ## CLI
 
-Use `batchwork submit videos` to return after registration or `batchwork run videos` for the complete lifecycle. JSON, JSONL, CSV, and text sources map to `BatchVideoRequest`; each line of text input is one `prompt`.
+Put one prompt per line in `prompts.txt`. The command below waits for the results. Use `batchwork submit videos` if you’d prefer to check back later. JSON and JSONL accept the fields on `BatchVideoRequest`.
 
 ```bash
 batchwork --json run videos prompts.txt \
-  --model xai/grok-imagine-video \
+  --model xai/grok-imagine-video-1.5 \
   --aspect-ratio 16:9 \
   --duration 8 \
   --resolution 1280x720
 ```
 
-CSV columns are `custom_id`, required `prompt`, `aspect_ratio`, `duration`, and `resolution`. More than 20 requested videos trips the soft volume gate and requires `--allow-large-batch`.
+In a CSV file, include `prompt` and optionally `custom_id`, `aspect_ratio`, `duration` and `resolution`. If you request more than 20 videos, review the batch size and add `--allow-large-batch` to proceed.
 
-Video results are signed URLs that expire about one hour after completion. The CLI never materializes videos; `--output-dir` remains image-only.
+Use `--json` or `--jsonl` to capture the signed video URLs. The CLI only saves image files with `--output-dir`.
 
 ## Generation
 
@@ -28,7 +28,7 @@ from batchwork import BatchVideoRequest, Batchwork
 
 async with Batchwork() as client:
     job = await client.batch_videos(
-        model="xai/grok-imagine-video",
+        model="xai/grok-imagine-video-1.5",
         requests=[
             BatchVideoRequest(
                 custom_id="clip-1",
@@ -43,19 +43,21 @@ async with Batchwork() as client:
     videos = (await job.collect())[0].videos
 ```
 
-Generation lines target `/v1/videos/generations`. Canonical `aspect_ratio` uses `WIDTH:HEIGHT`, `duration` is a positive second count, and canonical `resolution` maps `1280x720` to `720p` and `854x480`/`640x480` to `480p`. `provider_options["xai"]["imageUrl"]` supplies a start image.
+Batchwork sends prompts to `/v1/videos/generations`. Specify `duration` in seconds and `aspect_ratio` as `WIDTH:HEIGHT`. Batchwork maps `1280x720` to `720p` and `854x480` or `640x480` to `480p`.
 
 ## Edits, extensions, and references
 
-`provider_options["xai"]` routes individual lines to other endpoints, mirroring the AI SDK's xAI video model:
+Set these options under `provider_options["xai"]`. A file ID refers to a file you’ve already uploaded to xAI.
 
-| Option | Behavior |
+| To do this | Supply these options |
 | --- | --- |
-| `videoUrl` | Source video; routes to `/v1/videos/edits`, or `/v1/videos/extensions` with `mode: "extend-video"` |
-| `mode` | `"edit-video"`, `"extend-video"`, or `"reference-to-video"` explicit routing |
-| `referenceImageUrls` | 1–7 image URLs sent as `reference_images`; stays on `/v1/videos/generations` with `mode: "reference-to-video"` |
-| `resolution` | `"480p"` or `"720p"` |
-| `imageUrl` | Start image for generation |
+| Start from a still | `imageUrl` or `imageFileId` |
+| Edit a video | `videoUrl` or `videoFileId`. Batchwork selects `/v1/videos/edits`. |
+| Extend a video | One video source and `mode: "extend-video"` for `/v1/videos/extensions` |
+| Use reference images | `referenceImageUrls`, `referenceImageFileIds` or both, with 1–7 images in total |
+| Choose the output resolution | `resolution` as `480p` or `720p`, if you didn’t set the request field |
+
+Batchwork selects `edit-video` for a source video and `reference-to-video` for reference images. You can also set `mode` explicitly.
 
 ```python
 BatchVideoRequest(
@@ -67,7 +69,7 @@ BatchVideoRequest(
 )
 ```
 
-Edit and extension lines require `videoUrl`; reference-to-video lines require `referenceImageUrls`. Batchwork is strict about incompatible settings and fails locally rather than dropping them: `duration` on edits, `aspect_ratio`/`resolution` on edits or extensions, and a canonical `resolution` that collides with `provider_options["xai"]["resolution"]` all raise errors before upload.
+For edits, omit `duration`. For both edits and extensions, omit `aspect_ratio` and `resolution`. Batchwork rejects conflicting values before upload.
 
 ## Result shape
 
@@ -75,10 +77,10 @@ Edit and extension lines require `videoUrl`; reference-to-video lines require `r
 result.videos  # list[BatchVideo] | None
 ```
 
-A `BatchVideo` contains a `url` and optional `duration_seconds`. URLs are signed and expire about one hour after completion; download or relay them promptly.
+Each `BatchVideo` includes a `url` and may include `duration_seconds`. Signed URLs can expire about an hour after completion. Download the clips while the links are valid.
 
 ## Unsupported providers
 
-Anthropic, Azure, Google Gemini, Groq, Mistral, OpenAI, and Together AI video submissions fail locally.
+Selecting a provider other than xAI raises `UnsupportedProviderError` before Batchwork makes a network request.
 
 See [Provider overview](/docs/providers) and [Results](/docs/guides/results).

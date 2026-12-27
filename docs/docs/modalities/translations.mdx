@@ -1,13 +1,13 @@
 ---
 title: Translation
-description: "Translate hosted audio to English through Groq and Together AI batch endpoints with Batchwork's text and segment results."
+description: "Translate a batch of recordings into English with Groq or Together AI and match each transcript and its timestamps to the audio URL."
 ---
 
-Audio translation batches are supported through Groq (`whisper-large-v3`) and Together AI (`openai/whisper-large-v3`) via `/v1/audio/translations`. Translation mirrors [transcription](/docs/modalities/transcriptions) minus the `language` field: English is the only target. `audio_url` values must be hosted URLs the provider can fetch during processing.
+Use `batch_translations()` for English text from speech in another language. To keep the recording’s original language, use [transcription](/docs/modalities/transcriptions). Groq and Together AI both accept audio URLs at `/v1/audio/translations`. Keep each URL accessible until processing finishes.
 
 ## CLI
 
-Use `batchwork submit translations` to return after registration or `batchwork run translations` for the complete lifecycle. JSON, JSONL, CSV, and text sources map to `BatchTranslationRequest`; each line of text input is one `audio_url`.
+Put one audio URL per line in `audio-urls.txt`. Use `run` to wait for English text or `submit` to save the job ID for later.
 
 ```bash
 batchwork --json run translations audio-urls.txt \
@@ -15,7 +15,7 @@ batchwork --json run translations audio-urls.txt \
   --timestamp-granularity segment
 ```
 
-CSV columns are `custom_id` and required `audio_url`. `--timestamp-granularity` repeats for `segment` and `word` values; there is no `--language` flag.
+CSV requires `audio_url` and accepts `custom_id`. JSON and JSONL use `BatchTranslationRequest` fields. You can repeat `--timestamp-granularity` for `segment` and `word`. English is the only target, so there’s no `--language` flag.
 
 ## Providers
 
@@ -37,7 +37,7 @@ async with Batchwork() as client:
     result = (await job.collect())[0]
 ```
 
-Groq bodies carry `url`; Together bodies carry `file` plus the `method: "FILE"` line marker. Both set `response_format: "verbose_json"` when `timestamp_granularities` is requested.
+Groq expects the audio URL in `url`. Together uses `file` and marks the line with `method: "FILE"`. When you ask for timestamps, Batchwork sets `response_format` to `verbose_json` for both.
 
 ## Result shape
 
@@ -48,12 +48,12 @@ result.segments  # list[BatchTranscriptionSegment] | None
 
 ## Unsupported providers
 
-Mistral batches transcriptions but not translations:
+Mistral can transcribe recordings. If you try to translate one with Mistral, the CLI reports the following error.
 
 ```text
 batchwork: provider "mistral" does not offer batch translation. Translations are supported for: groq, together.
 ```
 
-Anthropic, Azure, Google Gemini, OpenAI, and xAI translation submissions also fail locally.
+Batchwork also rejects translation jobs for Anthropic, Azure, Google Gemini, OpenAI and xAI before upload.
 
 See [Transcription](/docs/modalities/transcriptions), [Provider overview](/docs/providers), and [Results](/docs/guides/results).

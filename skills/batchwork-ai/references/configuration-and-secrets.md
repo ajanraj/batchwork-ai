@@ -44,15 +44,17 @@ values, in config and machine output. Do not inspect or print the full environme
 literal headers such as Authorization, Cookie, Proxy-Authorization, and API-key headers are
 rejected; unknown secret-bearing headers must also use `header_env`.
 
-Credential-variable selection is explicit flag, selected profile, standard provider variable,
-then provider default behavior. A selected variable name that is missing or empty is an error,
-not permission to fall through. Google checks `GOOGLE_GENERATIVE_AI_API_KEY` before
-`GEMINI_API_KEY`. Azure checks `AZURE_API_KEY` before `AZURE_OPENAI_API_KEY` and sends the key
-in an `api-key` header rather than a bearer token.
+The explicit flag takes precedence over the selected profile, then the provider defaults.
+If an explicitly selected variable is missing or empty, stop. Never try another credential.
 
-Azure also requires a resource endpoint: `AZURE_RESOURCE_NAME` (resolving to
-`https://NAME.openai.azure.com/openai/v1`) or an explicit `--base-url`/profile `base_url`.
-The `azure` provider supports text batches only and reads `provider_options` under `openai`.
+- Google checks `GOOGLE_GENERATIVE_AI_API_KEY` before `GEMINI_API_KEY`.
+- xAI checks `XAI_API_KEY` before `GROK_API_KEY`.
+- Azure checks `AZURE_API_KEY` before `AZURE_OPENAI_API_KEY` and uses the `api-key` header.
+  For a bearer token, configure an `Authorization` header through `header_env`.
+
+Azure needs an endpoint. Set `--base-url`, a profile `base_url` or `AZURE_BASE_URL`, or set
+`AZURE_RESOURCE_NAME` to resolve `https://NAME.openai.azure.com/openai/v1`. The `azure`
+provider supports text batches only and reads `provider_options` under `openai`.
 
 ## Endpoint trust
 

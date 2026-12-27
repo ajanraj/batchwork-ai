@@ -1,9 +1,9 @@
 ---
 title: Mistral
-description: "Mistral file-backed text and embedding batch jobs in Batchwork with normalized results and the shared async client."
+description: "Run Mistral chat, embedding, moderation and transcription batches. Choose the size and numeric format of Codestral embeddings."
 ---
 
-Mistral uses file-backed Batch Jobs for chat and embeddings. Its JSONL and create payload differ from OpenAI: each line contains only `custom_id` and `body`, while the endpoint and model are supplied when the job is created.
+Mistral takes the model and endpoint once per job. Each line you upload contains only `custom_id` and `body`, so use a separate job for each model or task.
 
 ## At a glance
 
@@ -27,7 +27,7 @@ from batchwork import BatchRequest, Batchwork
 async with Batchwork() as client:
     job = await client.batch(
         model="mistral/mistral-large-latest",
-        requests=[BatchRequest(custom_id="summary", prompt="Summarize this report.")],
+        requests=[BatchRequest(custom_id="summary", prompt="Summarize in five words. Sales rose 7% in May, then fell 4% in June.")],
     )
 ```
 
@@ -42,7 +42,23 @@ job = await client.batch_embeddings(
 )
 ```
 
-Mistral does not support canonical `dimensions`. Public Python and CLI submissions reject unknown Mistral embedding provider options before upload.
+For code search, `codestral-embed` lets you choose the vector length and numeric format. For example, this request asks for 256 signed 8-bit values per snippet.
+
+```python
+job = await client.batch_embeddings(
+    model="mistral/codestral-embed",
+    requests=[
+        BatchEmbeddingRequest(
+            custom_id="parse-date",
+            value="def parse_date(s): return date.fromisoformat(s)",
+            dimensions=256,
+            provider_options={"mistral": {"outputDtype": "int8"}},
+        )
+    ],
+)
+```
+
+Use `dimensions` in Python or `--dimensions` in the CLI. Both send `output_dimension` to Mistral. You can instead pass `outputDimension` as a provider option. Setting both fails before upload. `outputDtype` accepts `float`, `int8`, `uint8`, `binary` or `ubinary` on models that support those formats.
 
 ## Moderation and transcription
 
@@ -65,52 +81,55 @@ job = await client.batch_transcriptions(
 )
 ```
 
-Mistral moderation is text-only and computes `flagged` as "any category flagged" when the provider omits it. Transcription bodies carry `file_url`; `audio_url` must be a hosted URL. Mistral does not batch translations. See [Moderation](/docs/modalities/moderations) and [Transcription](/docs/modalities/transcriptions).
+Mistral accepts text for moderation. When the response omits `flagged`, Batchwork sets it to true if any category was flagged. For transcription, supply an `audio_url` that Mistral can download. Batchwork sends it as `file_url`. Mistral doesn’t support translation batches. See [Moderation](/docs/modalities/moderations) and [Transcription](/docs/modalities/transcriptions).
 
 ## Lifecycle
 
-1. Each JSONL line contains `{custom_id, body}`; `model` and `stream` are removed from the body.
+1. Batchwork removes `model` and `stream` from each request body.
 2. Batchwork uploads the JSONL file.
 3. `/batch/jobs` receives the file ID, endpoint, model, and optional batch metadata.
 4. `poll()` retrieves `/batch/jobs/{id}`.
 5. `results()` streams the output file and then the error file when present.
 6. `cancel()` calls `/batch/jobs/{id}/cancel`.
 
-Mistral-specific uppercase states, including timeout and cancellation-requested states, map to normalized `BatchStatus` values.
+Use `BatchStatus` to handle Mistral job states, including timeouts and cancellation requests.
 
 ## Request translation
 
 | Input | Mistral behavior |
 | --- | --- |
 | `seed` | Renamed to `random_seed` |
-| Frequency/presence penalties | Ignored |
+| Frequency and presence penalties | Rejected before submission |
 | Assistant reasoning | Folded into assistant text |
 | Final assistant message | Receives `prefix=True` |
 | Named tool choice | Filters tools to the named function and sends `tool_choice="any"` |
 | Required tool choice | Becomes `"any"` |
 
-Mistral provider options include safe prompt, reasoning effort, document image/page limits, and parallel tool calls.
+## CLI options
 
-## CLI capability contract
+For text, omit `--endpoint` or use `chat-completions`. Use positive integers for `documentImageLimit` and `documentPageLimit`, booleans for `parallelToolCalls` and `safePrompt`, and a string for `reasoningEffort`. Batchwork rejects unknown keys, frequency and presence penalties, and `top_k` before upload.
 
-Exact text provider-option keys are `documentImageLimit`, `documentPageLimit`, `parallelToolCalls`, `reasoningEffort`, and `safePrompt`. Only `chat-completions` is a valid explicit `--endpoint`. Unknown keys fail locally; document limits are positive integers, `parallelToolCalls` and `safePrompt` are booleans, and `reasoningEffort` is a string. Canonical frequency/presence penalties and `top_k` are unsupported.
+For embeddings, you can request smaller vectors from the CLI too.
 
-CLI embedding provider options: none. Canonical embedding `dimensions` is also unsupported and fails before upload. Batch metadata is supported and forwarded. Package hard bounds are 50,000 requests, 20 MiB per serialized request, and 200 MiB aggregate, subject to lower Mistral/model limits.
+```bash
+batchwork submit embeddings snippets.jsonl --model mistral/codestral-embed --dimensions 256 --provider-options '{"outputDtype":"int8"}'
+```
+
+Batchwork forwards batch metadata. Its default limits are 50,000 requests, 20 MiB per serialized request and 200 MiB per upload. Check your model’s limits before preparing a large job.
 
 ## Media
 
-Mistral text requests support images and PDFs. HTTPS PDF URLs can pass directly. Image URLs and other resolvable image sources are downloaded and inlined. Other file media types are rejected.
+Attach images or PDFs to a text request. Batchwork can send an HTTPS PDF URL directly. It downloads image URLs and includes the image data in the request. Other file types fail before submission.
 
 ## Results
 
-Mistral output and error files use OpenAI-shaped result normalization for text, embeddings, usage, and item errors. Provider-specific fields remain in `result.response`.
-
-Mistral does not support image-generation output through Batchwork.
+Read `result.text` or `result.embedding` alongside `result.usage` and any per-item `result.error`. For fields specific to Mistral, see `result.response`. Batchwork supports image input for Mistral chat, but doesn’t offer Mistral image generation.
 
 ## Official references
 
-- [Mistral Batch Inference](https://docs.mistral.ai/capabilities/batch/)
-- [Mistral embeddings](https://docs.mistral.ai/capabilities/embeddings/)
+- [Mistral Batch Inference](https://docs.mistral.ai/inference/batch-processing)
+- [Mistral embeddings](https://docs.mistral.ai/inference/embeddings)
+- [Mistral embedding parameters](https://docs.mistral.ai/api/endpoint/embeddings)
 - [Mistral vision](https://docs.mistral.ai/capabilities/vision/)
 
 See [Embeddings](/docs/modalities/embeddings), [Results](/docs/guides/results), and [Provider overview](/docs/providers).

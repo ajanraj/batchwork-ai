@@ -2,14 +2,14 @@ schema_version = 1
 default_profile = "work"
 
 [profiles.work.models]
-text = "openai/gpt-5"
+text = "openai/gpt-6-luna"
 embeddings = "openai/text-embedding-3-small"
-images = "openai/gpt-image-1"
-image-edits = "openai/gpt-image-1"
+images = "openai/gpt-image-2.6-flare"
+image-edits = "openai/gpt-image-2.6-flare"
 moderations = "openai/omni-moderation-latest"
 transcriptions = "groq/whisper-large-v3"
 translations = "groq/whisper-large-v3"
-videos = "xai/grok-imagine-video"
+videos = "xai/grok-imagine-video-1.5"
 
 [profiles.work.providers.openai]
 api_key_env = "OPENAI_API_KEY"
