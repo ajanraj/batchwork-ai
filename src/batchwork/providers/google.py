@@ -1,4 +1,4 @@
-"""Google Gemini inline batch adapter."""
+"""Google Gemini batch adapter with inline submission and streamed result files."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 import httpx
 
 from batchwork._typing import is_string_mapping
-from batchwork.body import BuiltRequest
+from batchwork.body import GOOGLE_EMBEDDING_CONFIG, BuiltRequest
 from batchwork.errors import BatchworkError
 from batchwork.types import (
     BatchImage,
@@ -15,7 +15,6 @@ from batchwork.types import (
     BatchProvider,
     BatchResult,
     BatchSnapshot,
-    BatchUsage,
     ProviderCredentials,
 )
 
@@ -25,10 +24,13 @@ from .shared import (
     api_key,
     base_url,
     encode_json,
+    jsonl,
     max_upload_bytes,
     merge_headers,
+    normalize_usage,
     number_array,
     request_json,
+    stream_request,
 )
 
 _INLINE_BATCH_MAX_BYTES = 20 * 1024 * 1024
@@ -105,9 +107,7 @@ class GoogleAdapter:
         return base_url(credentials, "https://generativelanguage.googleapis.com/v1beta")
 
     def _headers(self, credentials: ProviderCredentials) -> dict[str, str]:
-        key = api_key(
-            credentials, ["GOOGLE_GENERATIVE_AI_API_KEY", "GEMINI_API_KEY"], "Google Gemini"
-        )
+        key = api_key(credentials, self.id, "Google Gemini")
         return merge_headers(
             {"x-goog-api-key": key, "content-type": "application/json"}, credentials
         )
@@ -164,9 +164,7 @@ class GoogleAdapter:
             payload = {key: value for key, value in item.body.items() if key != "stream"}
             if embedding:
                 config = {
-                    key: payload.pop(key)
-                    for key in ("outputDimensionality", "taskType", "title")
-                    if key in payload
+                    key: payload.pop(key) for key in GOOGLE_EMBEDDING_CONFIG if key in payload
                 }
                 if config:
                     payload["embedContentConfig"] = config
@@ -214,14 +212,24 @@ class GoogleAdapter:
         response = raw.get("response") if is_string_mapping(raw) else None
         dest = raw.get("dest") if is_string_mapping(raw) else None
         for container in (response, dest):
-            if is_string_mapping(container) and any(
-                field in container
-                for field in ("responsesFile", "responses_file", "fileName", "file_name")
-            ):
-                raise BatchworkError(
-                    f'batchwork: batch "{snapshot.id}" returned file-mode results, '
-                    "which are not supported yet."
-                )
+            if not is_string_mapping(container):
+                continue
+            for field in ("responsesFile", "responses_file", "fileName", "file_name"):
+                name = container.get(field)
+                if name is None:
+                    continue
+                if not isinstance(name, str):
+                    raise BatchworkError("batchwork: invalid Google result file name.")
+                file_id = prefixed_provider_id("Google result file name", name, "files")
+                # Keep any gateway prefix. A provider response can select only the file ID.
+                root = self._base(credentials).removesuffix("/v1beta")
+                url = f"{root}/download/v1beta/{file_id}:download?alt=media"
+                async with stream_request(
+                    self._client, "GET", url, headers=self._headers(credentials)
+                ) as download:
+                    async for record in jsonl(download):
+                        yield self._result(record)
+                return
         items = _inline(raw) if is_string_mapping(raw) else []
         if not items:
             raise BatchworkError(
@@ -233,11 +241,9 @@ class GoogleAdapter:
 
     def _result(self, item: Mapping[str, object]) -> BatchResult:
         metadata = item.get("metadata")
-        key = (
-            metadata.get("key")
-            if is_string_mapping(metadata)
-            else item.get("key", item.get("custom_id"))
-        )
+        key = metadata.get("key") if is_string_mapping(metadata) else None
+        if key is None:
+            key = item.get("key", item.get("custom_id"))
         custom_id = key if isinstance(key, str) else ""
         raw_error = item.get("error")
         if is_string_mapping(raw_error):
@@ -254,7 +260,9 @@ class GoogleAdapter:
                 }
             )
         raw_response = item.get("response")
-        response = raw_response if is_string_mapping(raw_response) else {}
+        if not is_string_mapping(raw_response):
+            raise BatchworkError("batchwork: Google result is missing a response or error.")
+        response = raw_response
         embedding: list[float] | None = None
         raw_embedding = response.get("embedding")
         if is_string_mapping(raw_embedding):
@@ -284,19 +292,6 @@ class GoogleAdapter:
                             images.append(BatchImage(data=image_data, media_type=media_type))
         raw_usage = response.get("usageMetadata")
         usage = raw_usage if is_string_mapping(raw_usage) else {}
-        input_tokens = usage.get("promptTokenCount")
-        output_tokens = usage.get("candidatesTokenCount")
-        total_tokens = usage.get("totalTokenCount")
-        normalized_usage = None
-        if any(isinstance(value, int) for value in (input_tokens, output_tokens, total_tokens)):
-            normalized_usage = BatchUsage(
-                input_tokens=input_tokens if isinstance(input_tokens, int) else None,
-                output_tokens=output_tokens if isinstance(output_tokens, int) else None,
-                total_tokens=total_tokens
-                if isinstance(total_tokens, int)
-                else (input_tokens if isinstance(input_tokens, int) else 0)
-                + (output_tokens if isinstance(output_tokens, int) else 0),
-            )
         return BatchResult.model_validate(
             {
                 "custom_id": custom_id,
@@ -305,7 +300,11 @@ class GoogleAdapter:
                 "text": "".join(text_parts) or None,
                 "embedding": embedding,
                 "images": images or None,
-                "usage": normalized_usage,
+                "usage": normalize_usage(
+                    usage.get("promptTokenCount"),
+                    usage.get("candidatesTokenCount"),
+                    usage.get("totalTokenCount"),
+                ),
             }
         )
 

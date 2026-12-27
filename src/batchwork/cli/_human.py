@@ -14,7 +14,13 @@ from urllib.parse import urlsplit, urlunsplit
 
 import click
 
-from batchwork.types import BatchRequestCounts, BatchResult, BatchResultStatus, BatchSnapshot
+from batchwork.types import (
+    BatchRequestCounts,
+    BatchResult,
+    BatchResultStatus,
+    BatchSnapshot,
+    BatchUsage,
+)
 
 from ._contract import ErrorDetail, Job, Materialization
 from ._registry import RegistryJob
@@ -89,6 +95,19 @@ def _finished(counts: BatchRequestCounts) -> int:
     return counts.completed + counts.failed + (counts.canceled or 0) + (counts.expired or 0)
 
 
+def _tokens(usage: BatchUsage | None, *, compact: bool = False) -> str:
+    if usage is None:
+        return "-"
+    counts = (usage.input_tokens, usage.output_tokens, usage.total_tokens)
+    if compact:
+        return "/".join(f"{count:,}" if count is not None else "-" for count in counts)
+    return " · ".join(
+        f"{count:,} {label}"
+        for count, label in zip(counts, ("input", "output", "total"), strict=True)
+        if count is not None
+    )
+
+
 def human_snapshot(
     result: LifecycleResult,
     *,
@@ -106,21 +125,18 @@ def human_snapshot(
             f"  Selector      {result.resolved.machine_job}",
             f"  Direct        {result.resolved.provider.value}:{result.resolved.provider_job_id}",
         ]
-    return (
-        "\n".join(
-            (
-                heading,
-                *selector_lines,
-                f"  Provider      {snapshot.provider.value}",
-                f"  Status        {snapshot.status.value}",
-                (
-                    f"  Requests      {counts.total} total · {counts.completed} completed · "
-                    f"{counts.failed} failed"
-                ),
-            )
-        )
-        + "\n"
-    )
+    lines = [
+        heading,
+        *selector_lines,
+        f"  Provider      {snapshot.provider.value}",
+        f"  Status        {snapshot.status.value}",
+        f"  Requests      {counts.total} total · {counts.completed} completed · "
+        f"{counts.failed} failed",
+    ]
+    usage = result.batch_usage
+    if usage is not None:
+        lines.append(f"  Tokens        {_tokens(usage)}")
+    return "\n".join(lines) + "\n"
 
 
 def _safe_url(match: re.Match[str]) -> str:
@@ -253,6 +269,7 @@ def human_results(
     *,
     materialization: Materialization | None = None,
     color: bool = False,
+    show_usage: bool = True,
 ) -> str:
     items = result.results or []
     heading = styled("Results", color=color, fg="cyan", bold=True)
@@ -265,10 +282,9 @@ def human_results(
         *result.resolved.route.headers,
         *result.resolved.route.registry.header_env,
     )
-    sensitive_values = (
-        result.resolved.route.api_key,
-        *result.resolved.route.headers.values(),
-    )
+    sensitive_values = list(result.resolved.route.headers.values())
+    if result.resolved.route.api_key is not None:
+        sensitive_values.append(result.resolved.route.api_key)
 
     lines = [heading, f"Job: {result.resolved.machine_job}", ""]
     truncated = False
@@ -286,6 +302,11 @@ def human_results(
     successes = sum(item.status is BatchResultStatus.SUCCEEDED for item in items)
     failures = len(items) - successes
     lines.append(f"{successes} succeeded · {failures} errored")
+    if show_usage:
+        usage = result.result_usage or result.batch_usage
+        if usage is not None:
+            partial = result.partial_usage and result.result_usage is not None
+            lines.append(f"Tokens  {_tokens(usage)}{' (partial)' if partial else ''}")
     if materialization is not None:
         count = len(materialization.images)
         lines.extend(
@@ -318,47 +339,45 @@ def human_table(records: Sequence[RegistryJob], *, width: int | None = None) -> 
     if not records:
         return "No local jobs.\n"
     terminal_width = width or shutil.get_terminal_size(fallback=(100, 24)).columns
-    if terminal_width < 96:
-        blocks: list[str] = []
-        for record in records:
-            job = record.job
-            blocks.append(
-                "\n".join(
-                    (
-                        f"Selector   {job.name or job.record_id}",
-                        f"Record     {job.record_id or '-'}",
-                        f"Provider   {job.provider.value}",
-                        f"Status     {job.status.value if job.status else '-'}",
-                        f"Submitted  {_table_time(job.provider_created_at or job.registered_at)}",
-                        f"Completed  {_table_time(job.completed_at or job.terminal_at)}",
-                        f"Direct     {job.provider_reference}",
-                    )
-                )
-            )
-        return "\n\n".join(blocks) + "\n"
-
-    selector_width = max(
-        len("SELECTOR"),
-        *(len(record.job.name or record.job.record_id or "") for record in records),
-    )
-    selector_width = min(selector_width, max(16, terminal_width - 120))
-    lines = [
-        f"{'SELECTOR':<{selector_width}}  {'RECORD':<35}  PROVIDER   STATUS       "
-        f"{'SUBMITTED':<17}  {'COMPLETED':<17}  DIRECT"
-    ]
+    show_tokens = any(record.usage is not None for record in records)
+    labels = ["Selector", "Record", "Provider", "Status", "Submitted", "Completed"]
+    if show_tokens:
+        labels.append("Tokens")
+    labels.append("Direct")
+    header = ["TOKENS (IN/OUT/TOTAL)" if label == "Tokens" else label.upper() for label in labels]
+    rows: list[list[str]] = []
     for record in records:
         job = record.job
-        selector = job.name or job.record_id or job.provider_reference
-        # A long selector may exceed its column, but it is deliberately never truncated.
-        lines.append(
-            f"{selector:<{selector_width}}  {(job.record_id or '-'):<35}  "
-            f"{job.provider.value:<9}  "
-            f"{(job.status.value if job.status else '-'):<11}  "
-            f"{_table_time(job.provider_created_at or job.registered_at):<17}  "
-            f"{_table_time(job.completed_at or job.terminal_at):<17}  "
-            f"{job.provider_reference}"
-        )
-    return "\n".join(lines) + "\n"
+        row = [
+            job.name or job.record_id or job.provider_reference,
+            job.record_id or "-",
+            job.provider.value,
+            job.status.value if job.status else "-",
+            _table_time(job.provider_created_at or job.registered_at),
+            _table_time(job.completed_at or job.terminal_at),
+        ]
+        if show_tokens:
+            row.append(_tokens(record.usage, compact=True))
+        row.append(job.provider_reference)
+        rows.append(row)
+
+    # Long selectors must stay copyable, even when token counts need extra space.
+    widths = [max(map(len, column)) for column in zip(header, *rows, strict=True)]
+    if sum(widths) + 2 * (len(widths) - 1) <= terminal_width:
+        lines = [
+            "  ".join(value.ljust(w) for value, w in zip(row, widths, strict=True)).rstrip()
+            for row in [header, *rows]
+        ]
+        return "\n".join(lines) + "\n"
+
+    blocks = []
+    for record, row in zip(records, rows, strict=True):
+        details = [
+            f"{label:<11}{_tokens(record.usage) if label == 'Tokens' else value}"
+            for label, value in zip(labels, row, strict=True)
+        ]
+        blocks.append("\n".join(details))
+    return "\n\n".join(blocks) + "\n"
 
 
 class ProgressReporter:

@@ -912,6 +912,66 @@ def test_image_strict_validation_rejects_capability_mismatches_and_collisions() 
         )
 
 
+@pytest.mark.parametrize("size", ["auto", "1536x864", "640x1024", "3840x2160"])
+def test_gpt_image_accepts_custom_sizes_and_quality(size: str) -> None:
+    (built,) = build_image_bodies(
+        BatchProvider.OPENAI,
+        "gpt-image-2.6-flare",
+        [
+            BatchImageRequest(
+                prompt="pier", size=size, provider_options={"openai": {"quality": "xhigh"}}
+            )
+        ],
+        strict=True,
+    )
+    assert built.body["quality"] == "xhigh"
+    assert built.body["size"] == size
+
+
+@pytest.mark.parametrize("size", ["1535x864", "4096x1536", "3072x768", "640x1008", "3840x2176"])
+def test_gpt_image_rejects_invalid_dimensions(size: str) -> None:
+    with pytest.raises(BatchworkError, match="does not support image size"):
+        build_image_bodies(
+            BatchProvider.OPENAI,
+            "gpt-image-2.6-sunburst",
+            [BatchImageRequest(prompt="pier", size=size)],
+            strict=True,
+        )
+
+
+def test_google_and_xai_accept_new_aspect_ratios_and_image_settings() -> None:
+    (google,) = build_image_bodies(
+        BatchProvider.GOOGLE,
+        "gemini-nano-banana-3",
+        [
+            BatchImageRequest(
+                prompt="banner",
+                aspect_ratio="4:1",
+                provider_options={"google": {"imageConfig": {"imageSize": "8K"}}},
+            )
+        ],
+        strict=True,
+    )
+    assert google.body["generationConfig"]["imageConfig"] == {
+        "imageSize": "8K",
+        "aspectRatio": "4:1",
+    }
+    (xai,) = build_image_bodies(
+        BatchProvider.XAI,
+        "grok-imagine-image-2.0",
+        [
+            BatchImageRequest(
+                prompt="lock screen",
+                aspect_ratio="9:19.5",
+                provider_options={"xai": {"quality": "auto"}},
+            )
+        ],
+        strict=True,
+    )
+    assert xai.body["aspect_ratio"] == "9:19.5"
+    assert xai.body["quality"] == "auto"
+
+
 @pytest.mark.parametrize(
     ("provider", "model", "image_request", "message"),
     (
@@ -1080,6 +1140,150 @@ def test_provider_specific_text_settings_and_tool_outputs() -> None:
     assert bodies[BatchProvider.OPENAI].body["messages"][2]["content"] == "plain"
     assert bodies[BatchProvider.XAI].endpoint == "/v1/responses"
     assert bodies[BatchProvider.XAI].body["input"][-1]["output"] == "plain"
+
+
+@pytest.mark.parametrize("model", ["claude-opus-5-6", "claude-haiku-5-5", "claude-sonnet-5-6"])
+def test_claude_5_uses_current_max_tokens_and_omits_sampling(model: str) -> None:
+    (built,) = build_text_bodies(
+        BatchProvider.ANTHROPIC, model, [BatchRequest(prompt="hello", temperature=0.7)]
+    )
+    assert built.body["max_tokens"] == 128_000
+    assert "temperature" not in built.body
+
+
+def test_claude_structured_output_combines_schema_and_effort() -> None:
+    format_option = {
+        "type": "json_schema",
+        "schema": {"type": "object", "properties": {}, "additionalProperties": False},
+    }
+    (built,) = build_text_bodies(
+        BatchProvider.ANTHROPIC,
+        "claude-opus-5-6",
+        [
+            BatchRequest(
+                prompt="hello",
+                provider_options={
+                    "anthropic": {
+                        "effort": "low",
+                        "outputFormat": format_option,
+                    }
+                },
+            )
+        ],
+        strict=True,
+    )
+    assert built.body["output_config"] == {"format": format_option, "effort": "low"}
+    with pytest.raises(BatchworkError, match="schema object"):
+        build_text_bodies(
+            BatchProvider.ANTHROPIC,
+            "claude-opus-5-6",
+            [
+                BatchRequest(
+                    prompt="hello",
+                    provider_options={
+                        "anthropic": {
+                            "outputFormat": {"type": "json_schema"},
+                        }
+                    },
+                )
+            ],
+            strict=True,
+        )
+
+
+def test_groq_include_reasoning_is_explicit_and_excludes_reasoning_format() -> None:
+    options = {"includeReasoning": False}
+    (built,) = build_text_bodies(
+        BatchProvider.GROQ,
+        "openai/gpt-oss-20b",
+        [BatchRequest(prompt="hi", provider_options={"groq": options})],
+        strict=True,
+    )
+    assert built.body["include_reasoning"] is False
+    with pytest.raises(BatchworkError, match="includeReasoning conflicts with reasoningFormat"):
+        build_text_bodies(
+            BatchProvider.GROQ,
+            "qwen/qwen3-32b",
+            [
+                BatchRequest(
+                    prompt="hi", provider_options={"groq": {**options, "reasoningFormat": "parsed"}}
+                )
+            ],
+            strict=True,
+        )
+
+
+def test_gpt_6_responses_preserve_reasoning_settings_and_chat_token_limit() -> None:
+    request = BatchRequest(
+        prompt="hello",
+        max_output_tokens=512,
+        provider_options={"openai": {"reasoningEffort": "max", "reasoningMode": "standard"}},
+    )
+    (response,) = build_text_bodies(
+        BatchProvider.OPENAI, "gpt-6.3-astra", [request], kind=ModelKind.RESPONSES, strict=True
+    )
+    assert response.body["reasoning"] == {
+        "effort": "max",
+        "summary": "detailed",
+        "mode": "standard",
+    }
+    (chat,) = build_text_bodies(
+        BatchProvider.OPENAI,
+        "gpt-6-luna",
+        [
+            BatchRequest(
+                prompt="hello",
+                max_output_tokens=512,
+                temperature=0.3,
+                provider_options={"openai": {"reasoningEffort": "none"}},
+            )
+        ],
+        strict=True,
+    )
+    assert chat.body["max_completion_tokens"] == 512
+    assert chat.body["temperature"] == 0.3
+    assert "max_tokens" not in chat.body
+
+
+@pytest.mark.parametrize("kind", [ModelKind.CHAT, ModelKind.RESPONSES])
+@pytest.mark.parametrize("strict", [True, False])
+def test_gpt_6_sol_keeps_sampling_with_reasoning_disabled(kind: ModelKind, strict: bool) -> None:
+    request = BatchRequest(
+        prompt="hello",
+        temperature=0.3,
+        top_p=0.8,
+        provider_options={"openai": {"reasoningEffort": "none"}},
+    )
+    (built,) = build_text_bodies(
+        BatchProvider.OPENAI, "gpt-6-sol", [request], kind=kind, strict=strict
+    )
+    assert built.body["temperature"] == 0.3
+    assert built.body["top_p"] == 0.8
+    if kind is ModelKind.CHAT:
+        assert built.body["reasoning_effort"] == "none"
+    else:
+        assert built.body["reasoning"] == {"effort": "none"}
+
+
+@pytest.mark.parametrize(
+    ("kind", "option", "value"),
+    [
+        (ModelKind.CHAT, "reasoningEffort", "max"),
+        (ModelKind.RESPONSES, "reasoningEffort", "none"),
+        (ModelKind.RESPONSES, "reasoningMode", "pro"),
+    ],
+)
+def test_gpt_6_astra_rejects_unsupported_reasoning_settings(
+    kind: ModelKind, option: str, value: str
+) -> None:
+    with pytest.raises(BatchworkError, match=option):
+        build_text_bodies(
+            BatchProvider.OPENAI,
+            "gpt-6.3-astra",
+            [BatchRequest(prompt="hi", provider_options={"openai": {option: value}})],
+            kind=kind,
+            strict=True,
+        )
 
 
 def test_openai_reasoning_model_uses_reasoning_wire_contract() -> None:
@@ -1406,6 +1610,22 @@ def test_strict_text_preflight_rejects_semantic_collision_and_unsupported_settin
         )
 
 
+@pytest.mark.parametrize("kind", [ModelKind.CHAT, ModelKind.RESPONSES])
+def test_xai_numeric_logprobs_preserves_requested_count(kind: ModelKind) -> None:
+    built = build_text_bodies(
+        BatchProvider.XAI,
+        "model",
+        [{"prompt": "hello", "providerOptions": {"xai": {"logprobs": 3}}}],
+        kind=kind,
+        strict=True,
+    )[0]
+    assert built.body["top_logprobs"] == 3
+    if kind is ModelKind.CHAT:
+        assert built.body["logprobs"] is True
+    else:
+        assert "logprobs" not in built.body
+
+
 def test_xai_top_logprobs_accepts_documented_range() -> None:
     built = build_text_bodies(
         BatchProvider.XAI,
@@ -1513,6 +1733,45 @@ def test_embedding_defaults_apply_only_when_record_value_is_absent() -> None:
     assert overridden.body["user"] == "record"
 
 
+def test_gemini_embedding_2_keeps_explicit_false_and_rejects_legacy_task_type() -> None:
+    (built,) = build_embedding_bodies(
+        BatchProvider.GOOGLE,
+        "gemini-embedding-2",
+        [
+            BatchEmbeddingRequest(
+                value="hello", provider_options={"google": {"autoTruncate": False}}
+            )
+        ],
+        strict=True,
+    )
+    assert built.body["autoTruncate"] is False
+    with pytest.raises(BatchworkError, match="Describe the task"):
+        build_embedding_bodies(
+            BatchProvider.GOOGLE,
+            "gemini-embedding-2",
+            [
+                BatchEmbeddingRequest(
+                    value="hello", provider_options={"google": {"taskType": "CLUSTERING"}}
+                )
+            ],
+            strict=True,
+        )
+
+
+def test_mistral_embeddings_forward_dimensions_and_numeric_output_type() -> None:
+    request = BatchEmbeddingRequest(
+        value="def hello(): ...",
+        dimensions=256,
+        provider_options={"mistral": {"outputDtype": "int8"}},
+    )
+    (built,) = build_embedding_bodies(
+        BatchProvider.MISTRAL, "codestral-embed", [request], strict=True
+    )
+    assert built.body["output_dimension"] == 256
+    assert built.body["output_dtype"] == "int8"
+    assert "dimensions" not in built.body
+
+
 def test_embedding_strict_validation_rejects_collisions_and_unsupported_settings() -> None:
     with pytest.raises(BatchworkError, match="conflicts"):
         build_embedding_bodies(
@@ -1527,11 +1786,17 @@ def test_embedding_strict_validation_rejects_collisions_and_unsupported_settings
             ],
             strict=True,
         )
-    with pytest.raises(BatchworkError, match="does not support"):
+    with pytest.raises(BatchworkError, match="conflicts"):
         build_embedding_bodies(
             BatchProvider.MISTRAL,
             "embed",
-            [BatchEmbeddingRequest(value="hello", dimensions=128)],
+            [
+                BatchEmbeddingRequest(
+                    value="hello",
+                    dimensions=128,
+                    provider_options={"mistral": {"outputDimension": 64}},
+                )
+            ],
             strict=True,
         )
     with pytest.raises(BatchworkError, match="not supported"):
@@ -1553,8 +1818,11 @@ def test_embedding_strict_validation_rejects_collisions_and_unsupported_settings
     (
         (BatchProvider.OPENAI, {"dimensions": "wide"}, "positive integer"),
         (BatchProvider.OPENAI, {"user": 42}, "must be a string"),
+        (BatchProvider.MISTRAL, {"outputDimension": 0}, "positive integer"),
+        (BatchProvider.MISTRAL, {"outputDtype": "text"}, "outputDtype"),
         (BatchProvider.GOOGLE, {"outputDimensionality": None}, "positive integer"),
         (BatchProvider.GOOGLE, {"taskType": "UNKNOWN"}, "task type"),
+        (BatchProvider.GOOGLE, {"documentOcr": "yes"}, "a boolean"),
         (BatchProvider.GOOGLE, {"title": 42}, "must be a string"),
     ),
 )

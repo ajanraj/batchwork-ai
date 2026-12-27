@@ -3,23 +3,19 @@ title: Installation
 description: "Install batchwork-ai with uv or pip, set provider credentials, and verify your environment before submitting the first batch job."
 ---
 
-With uv:
+You’ll need Python 3.11 or newer. Install `batchwork-ai` with your project’s package manager, then import it as `batchwork`.
 
 ```bash
 uv add batchwork-ai
-```
-
-With pip:
-
-```bash
+# or
 pip install batchwork-ai
 ```
 
-Batchwork requires Python 3.11 or newer. The base install contains HTTPX and Pydantic; provider SDKs are not runtime dependencies.
+The base package uses Click, HTTPX, HTTP Core and Pydantic. You don’t need to install a provider SDK.
 
 ## Install the CLI
 
-The same package ships the `batchwork` command, so you can submit and manage batches from the terminal without writing Python. Install it as an isolated tool:
+The package includes `batchwork`. If you only want the CLI, install it as an isolated tool.
 
 ```console
 uv tool install batchwork-ai
@@ -27,15 +23,31 @@ batchwork --version
 batchwork --help
 ```
 
-To try it once without installing anything permanently:
+For a one-off look at the available commands, use `uvx`.
 
 ```console
 uvx --from batchwork-ai batchwork --help
 ```
 
-Help, version, and shell completion work without configuration, a registry, or credentials. See the [CLI guide](/docs/cli) for human and agent quick starts.
+Help, version and shell completion work without credentials or a local job registry. See the [CLI guide](/docs/cli) for your first submission.
 
-Add the optional Upstash Redis store only when needed:
+## Upgrade an existing install
+
+Use the command that matches how you installed Batchwork.
+
+```bash
+uv lock --upgrade-package batchwork-ai && uv sync
+# or
+pip install --upgrade batchwork-ai
+# or, for a standalone CLI
+uv tool upgrade batchwork-ai
+```
+
+Run `batchwork --version` to check the result. The first command that opens an older job registry backs it up before migrating it. You can inspect it first with `batchwork registry check`. See [Migration and backup](/docs/reference/cli-configuration-registry#migration-and-backup).
+
+## Optional Redis store
+
+Add the Upstash Redis integration if you need persistent state for a poller.
 
 ```bash
 uv add "batchwork-ai[redis]"
@@ -43,13 +55,15 @@ uv add "batchwork-ai[redis]"
 pip install "batchwork-ai[redis]"
 ```
 
-Continue with [Configuration](/docs/configuration) for model syntax, provider credentials, endpoint overrides, supported modalities, and batch limits. Credentials may be configured once on `Batchwork`, supplied per call, or read from environment variables.
+## Connect a provider
 
-Submitting a batch performs network requests and creates a real provider job. Provider usage and storage charges may apply.
+Choose a model and set the provider’s API key in your environment. In Python you can also pass credentials to `Batchwork` or to a single call. See [Configuration](/docs/configuration) for the variable names, endpoint overrides and batch limits.
+
+Submitting a batch creates a real job. Your provider may charge for processing and storage.
 
 ## Install the Agent Skill
 
-If you use a coding agent such as Claude Code or Cursor, the `batchwork-ai` Agent Skill teaches it to drive the CLI safely: when to ask before spending money, how to keep job identity across turns, and how to recover interrupted work.
+The `batchwork-ai` Agent Skill shows coding agents such as Claude Code and Cursor how to run the CLI, ask before spending money and recover an interrupted job from its ID.
 
 ```console
 npx skills add ajanraj/batchwork-ai@batchwork-ai

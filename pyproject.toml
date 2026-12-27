@@ -1,10 +1,10 @@
 [build-system]
-requires = ["uv_build>=0.11.29,<0.12"]
+requires = ["uv_build>=0.14,<0.15"]
 build-backend = "uv_build"
 
 [project]
 name = "batchwork-ai"
-version = "0.3.0"
+version = "0.4.0"
 description = "Unified async batch API for AI providers"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -22,6 +22,7 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
   "Typing :: Typed",
 ]
 dependencies = [
@@ -45,12 +46,12 @@ Repository = "https://github.com/ajanraj/batchwork-ai"
 [dependency-groups]
 dev = [
   "jsonschema>=4.25,<5",
-  "pytest>=8.4,<9",
+  "pytest>=9.2,<10",
   "pytest-asyncio>=1,<2",
-  "pytest-cov>=6.2,<7",
+  "pytest-cov>=7.1,<8",
   "ruff>=0.12,<1",
-  "twine>=6.1,<7",
-  "ty==0.0.59",
+  "twine>=7,<8",
+  "ty==1.5.0",
 ]
 
 [tool.uv.build-backend]
@@ -60,6 +61,7 @@ module-root = "src"
 [tool.pytest.ini_options]
 addopts = "-q"
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 markers = [
   "live: requires real provider credentials",

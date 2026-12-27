@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal
 
 import click
 from pydantic import TypeAdapter, ValidationError
@@ -28,6 +28,7 @@ from batchwork.body import (
     build_translation_bodies,
     build_video_bodies,
     validate_request_count,
+    wire_provider,
 )
 from batchwork.client import Batchwork
 from batchwork.errors import (
@@ -41,6 +42,8 @@ from batchwork.errors import (
 from batchwork.job import BatchJob
 from batchwork.media import DefaultMediaResolver
 from batchwork.providers._capabilities import supports_batch_metadata
+from batchwork.providers._environment import API_KEY_NAMES, BASE_URL_ENV, api_key_variable
+from batchwork.providers.azure import has_caller_auth, resource_endpoint
 from batchwork.types import (
     BatchDefaults,
     BatchEmbeddingDefaults,
@@ -52,14 +55,13 @@ from batchwork.types import (
     BatchTranslationDefaults,
     BatchVideoDefaults,
     JsonValue,
+    LiteralToolChoice,
     ModelSpec,
     ProviderOptions,
     resolve_model,
 )
 
 from ._config import (
-    API_KEY_ENV,
-    BASE_URL_ENV,
     ENVIRONMENT_NAME,
     SENSITIVE_HEADERS,
     ConfigError,
@@ -98,6 +100,7 @@ from ._input import (
     load_video_requests,
 )
 from ._registry import RegistryRoute, insert_job
+from ._signals import interruptible_io
 from ._state import OutputMode, RootOptions
 from ._volume import WorkloadVolume, require_large_batch_authorization
 
@@ -109,7 +112,7 @@ _active_submission_context: FailureContext | None = None
 
 @dataclass(frozen=True, slots=True)
 class ResolvedRoute:
-    api_key: str
+    api_key: str | None
     base_url: str | None
     headers: dict[str, str]
     registry: RegistryRoute
@@ -144,7 +147,7 @@ class SubmitTextOptions:
     frequency_penalty: float | None
     presence_penalty: float | None
     stop: Sequence[str]
-    tool_choice: str | None
+    tool_choice: LiteralToolChoice | None
     endpoint: str | None
 
 
@@ -290,6 +293,7 @@ class _PreparedSubmission:
     profile_name: str | None
     spec: ModelSpec
     route: ResolvedRoute
+    route_overridden: bool
 
 
 def active_submission_signal_failure(*, interrupted: bool) -> CliFailure | None:
@@ -372,17 +376,8 @@ def resolve_route_descriptor(
     header: Sequence[str],
     header_env: Sequence[str],
     profile: ProviderConfig | None = None,
+    legacy_route: bool = False,
 ) -> RegistryRoute:
-    selected_key_env = (
-        api_key_env or (profile.api_key_env if profile else None) or API_KEY_ENV[provider]
-    )
-    if (
-        provider is BatchProvider.GOOGLE
-        and api_key_env is None
-        and not (profile and profile.api_key_env)
-    ):
-        if not os.environ.get(selected_key_env) and os.environ.get("GEMINI_API_KEY"):
-            selected_key_env = "GEMINI_API_KEY"
     selected_base_url = (
         base_url
         if base_url is not None
@@ -391,6 +386,12 @@ def resolve_route_descriptor(
         else os.environ.get(BASE_URL_ENV[provider])
     )
     normalized_base_url = _normalized_base_url(selected_base_url)
+    if provider is BatchProvider.AZURE and normalized_base_url is None and not legacy_route:
+        # Bind the record to the resource used at submission, even if the environment changes.
+        try:
+            normalized_base_url = resource_endpoint()
+        except BatchworkError as error:
+            raise ConfigError(str(error)) from error
     literal_headers = dict(profile.headers) if profile else {}
     header_variables = dict(profile.header_env) if profile else {}
     command_headers = _key_value(header, "--header")
@@ -408,6 +409,13 @@ def resolve_route_descriptor(
     for name, variable in command_header_variables.items():
         literal_headers.pop(name, None)
         header_variables[name] = variable
+    selected_key_env = api_key_env or (profile.api_key_env if profile else None)
+    if selected_key_env is None:
+        # 0.3.0 always used the primary Azure key, even with an Authorization header.
+        if provider is BatchProvider.AZURE and legacy_route:
+            selected_key_env = API_KEY_NAMES[provider][0]
+        elif provider is not BatchProvider.AZURE or not has_caller_auth(header_variables):
+            selected_key_env = api_key_variable(provider)
     descriptor = {
         "provider": provider.value,
         "base_url": normalized_base_url or "default",
@@ -449,10 +457,14 @@ def _resolve_route(
 
 def resolve_registered_route(provider: BatchProvider, route: RegistryRoute) -> ResolvedRoute:
     base_url = normalize_base_url(route.base_url, "registered base URL")
-    api_key = _environment_value(route.api_key_env, "API key")
     resolved_headers = dict(route.headers)
     for name, variable in route.header_env.items():
         resolved_headers[name] = _environment_value(variable, f'Header "{name}"')
+    api_key = None
+    if route.api_key_env is not None:
+        api_key = _environment_value(route.api_key_env, "API key")
+    elif provider is not BatchProvider.AZURE or not has_caller_auth(resolved_headers):
+        raise ConfigError("The registered route has no credential. Check the saved job's profile.")
     return ResolvedRoute(api_key, base_url, resolved_headers, route)
 
 
@@ -499,7 +511,7 @@ def _provider_options(
     else:
         return None
     selected = _parse_json_object(document, "Provider options")
-    return {provider.value: selected}
+    return {wire_provider(provider).value: selected}
 
 
 def _metadata(values: Sequence[str]) -> dict[str, str] | None:
@@ -516,7 +528,7 @@ def _model_spec(model: str, endpoint: str | None) -> ModelSpec:
     if endpoint is None:
         return resolved
     try:
-        kind = _text_endpoint_kind(resolved.provider, endpoint)
+        kind = _text_endpoint_kind(wire_provider(resolved.provider), endpoint)
     except _UnsupportedSettingError as error:
         raise CliUsageError(
             str(error),
@@ -537,7 +549,7 @@ def _defaults(
     frequency_penalty: float | None,
     presence_penalty: float | None,
     stop: Sequence[str],
-    tool_choice: str | None,
+    tool_choice: LiteralToolChoice | None,
 ) -> BatchDefaults:
     try:
         return BatchDefaults(
@@ -589,7 +601,10 @@ def _prepare_submission(
         header_env=options.header_env,
         profile=profile.providers.get(spec.provider) if profile else None,
     )
-    return _PreparedSubmission(profile_name, spec, route)
+    route_overridden = bool(
+        options.api_key_env or options.base_url or options.header or options.header_env
+    )
+    return _PreparedSubmission(profile_name, spec, route, route_overridden)
 
 
 async def _submit_to_provider(
@@ -601,7 +616,8 @@ async def _submit_to_provider(
     global _active_submission_context
     _active_submission_context = context
     try:
-        job = await submit()
+        async with interruptible_io():
+            job = await submit()
     except (InterruptionRequested, TerminationRequested) as error:
         _active_submission_context = None
         raise _unknown_submission_signal_failure(
@@ -666,7 +682,7 @@ def _accepted_submission_error(
                 action="resume_with_direct_reference",
                 command=_direct_recovery_command(
                     provider_reference,
-                    prepared.profile_name,
+                    None if prepared.route_overridden else prepared.profile_name,
                     prepared.route.registry,
                 ),
             ),
@@ -744,11 +760,7 @@ async def submit_text(
     )
     spec = prepared.spec
     route = prepared.route
-    requests = load_text_requests(
-        options.source,
-        options.input_format,
-        stdin=click.get_binary_stream("stdin") if options.source == Path("-") else None,
-    )
+    requests = load_text_requests(options.source, options.input_format)
     defaults = _defaults(
         provider_options=_provider_options(
             spec.provider, options.provider_options, options.provider_options_file
@@ -844,11 +856,7 @@ async def submit_embeddings(
     )
     spec = prepared.spec
     route = prepared.route
-    requests = load_embedding_requests(
-        options.source,
-        options.input_format,
-        stdin=click.get_binary_stream("stdin") if options.source == Path("-") else None,
-    )
+    requests = load_embedding_requests(options.source, options.input_format)
     try:
         defaults = BatchEmbeddingDefaults(
             dimensions=options.dimensions,
@@ -932,11 +940,7 @@ async def submit_images(
     )
     spec = prepared.spec
     route = prepared.route
-    requests = load_image_requests(
-        options.source,
-        options.input_format,
-        stdin=click.get_binary_stream("stdin") if options.source == Path("-") else None,
-    )
+    requests = load_image_requests(options.source, options.input_format)
     try:
         defaults = BatchImageDefaults(
             n=options.n if options.n is not None else 1,
@@ -1024,7 +1028,7 @@ def _timestamp_granularities(values: Sequence[str]) -> list[Literal["segment", "
     for value in values:
         if value not in {"segment", "word"}:
             raise _usage('--timestamp-granularity must be "segment" or "word".')
-        granularities.append(cast("Literal['segment', 'word']", value))
+        granularities.append(value)
     return granularities
 
 
@@ -1041,11 +1045,7 @@ async def submit_image_edits(
     )
     spec = prepared.spec
     route = prepared.route
-    requests = load_image_edit_requests(
-        options.source,
-        options.input_format,
-        stdin=click.get_binary_stream("stdin") if options.source == Path("-") else None,
-    )
+    requests = load_image_edit_requests(options.source, options.input_format)
     try:
         defaults = BatchImageEditDefaults(
             n=options.n if options.n is not None else 1,
@@ -1144,11 +1144,7 @@ async def submit_moderations(
     )
     spec = prepared.spec
     route = prepared.route
-    requests = load_moderation_requests(
-        options.source,
-        options.input_format,
-        stdin=click.get_binary_stream("stdin") if options.source == Path("-") else None,
-    )
+    requests = load_moderation_requests(options.source, options.input_format)
     provider_options = _provider_options(
         spec.provider, options.provider_options, options.provider_options_file
     )
@@ -1237,11 +1233,7 @@ async def submit_transcriptions(
     )
     spec = prepared.spec
     route = prepared.route
-    requests = load_transcription_requests(
-        options.source,
-        options.input_format,
-        stdin=click.get_binary_stream("stdin") if options.source == Path("-") else None,
-    )
+    requests = load_transcription_requests(options.source, options.input_format)
     try:
         defaults = BatchTranscriptionDefaults(
             language=options.language,
@@ -1333,11 +1325,7 @@ async def submit_translations(
     )
     spec = prepared.spec
     route = prepared.route
-    requests = load_translation_requests(
-        options.source,
-        options.input_format,
-        stdin=click.get_binary_stream("stdin") if options.source == Path("-") else None,
-    )
+    requests = load_translation_requests(options.source, options.input_format)
     try:
         defaults = BatchTranslationDefaults(
             provider_options=_provider_options(
@@ -1428,11 +1416,7 @@ async def submit_videos(
     )
     spec = prepared.spec
     route = prepared.route
-    requests = load_video_requests(
-        options.source,
-        options.input_format,
-        stdin=click.get_binary_stream("stdin") if options.source == Path("-") else None,
-    )
+    requests = load_video_requests(options.source, options.input_format)
     try:
         defaults = BatchVideoDefaults(
             aspect_ratio=options.aspect_ratio,
@@ -1509,6 +1493,18 @@ async def submit_videos(
     )
 
 
+def recovery_route_args(route: RegistryRoute) -> list[str]:
+    # Replaying a route must not add credentials from a different default profile.
+    args = ["--no-profile"]
+    if route.api_key_env is not None:
+        args.extend(["--api-key-env", route.api_key_env])
+    if route.base_url:
+        args.extend(["--base-url", route.base_url])
+    for name, variable in sorted(route.header_env.items()):
+        args.extend(["--header-env", f"{name}={variable}"])
+    return args
+
+
 def _direct_recovery_command(
     provider_reference: str,
     profile: str | None,
@@ -1519,11 +1515,7 @@ def _direct_recovery_command(
         command.extend(["--profile", profile])
     command.extend(["status", provider_reference])
     if not profile:
-        command.extend(["--api-key-env", route.api_key_env])
-        if route.base_url:
-            command.extend(["--base-url", route.base_url])
-        for name, variable in sorted(route.header_env.items()):
-            command.extend(["--header-env", f"{name}={variable}"])
+        command.extend(recovery_route_args(route))
     return command
 
 

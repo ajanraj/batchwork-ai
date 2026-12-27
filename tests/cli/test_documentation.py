@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from batchwork._text_validation import _OPENAI_ENDPOINT_OPTIONS, _TEXT_PROVIDER_OPTIONS
+from batchwork.body import _EMBEDDING_OPTIONS
 from batchwork.providers._image import _allowed_options
 from batchwork.types import BatchProvider
 
@@ -56,14 +57,7 @@ def test_provider_pages_list_every_implemented_exact_option_key() -> None:
 
 
 def test_embedding_provider_options_are_documented_exactly() -> None:
-    expected = {
-        BatchProvider.OPENAI: {"dimensions", "user"},
-        BatchProvider.GOOGLE: {"content", "outputDimensionality", "taskType", "title"},
-    }
-    for provider, keys in expected.items():
+    for provider, keys in _EMBEDDING_OPTIONS.items():
         page = (DOCS / "providers" / f"{provider.value}.mdx").read_text()
         for key in keys:
             assert f"`{key}`" in page
-
-    mistral = (DOCS / "providers" / "mistral.mdx").read_text()
-    assert "CLI embedding provider options: none" in mistral

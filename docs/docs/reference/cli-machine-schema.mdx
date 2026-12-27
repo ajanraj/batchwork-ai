@@ -1,17 +1,19 @@
 ---
 title: CLI machine schema
-description: "Generated schema-v1 envelopes and credential-free examples for machine-readable batchwork CLI stdout and stderr."
+description: "Validate Batchwork CLI output against the version 1 JSON Schema. See JSON and JSONL examples for each success record and error code."
 ---
 
-This page is generated from Batchwork's typed machine-output models. Do not edit it by hand. The normative JSON Schema is available at [`/schemas/batchwork-cli-v1.schema.json`](/schemas/batchwork-cli-v1.schema.json).
+Use the [version 1 JSON Schema](/schemas/batchwork-cli-v1.schema.json) to validate CLI output. Batchwork generates these examples from the same models as the CLI.
 
-Every machine record uses `schema_version: 1` and a discriminating `type`. Consumers must reject unknown schema versions, may ignore additive fields, and must read primary data from stdout and the single structured error from stderr.
+Read results from stdout and errors from stderr. Check `schema_version` before using `type` to choose a parser. Reject unknown versions. Within version 1, you can ignore new fields you don't use.
+
+If you track token counts, read the optional `usage` on each result. A missing count means the provider didn't report it. A reported zero is a real count.
 
 ## Successful envelopes
 
-### `job`
+### `job` for images
 
-Credential-free fixture: `tests/fixtures/cli-v1/job.json`.
+See `tests/fixtures/cli-v1/job.json`.
 
 {/* prettier-ignore */}
 ```json
@@ -26,7 +28,7 @@ Credential-free fixture: `tests/fixtures/cli-v1/job.json`.
     "provider_reference": "openai:batch_example",
     "routing_fingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
     "modality": "images",
-    "model": "openai/gpt-image-1",
+    "model": "openai/gpt-image-2.6-flare",
     "status": "completed",
     "request_counts": {
       "total": 2,
@@ -42,9 +44,35 @@ Credential-free fixture: `tests/fixtures/cli-v1/job.json`.
 }
 ```
 
-### `job`
+### `job` for Azure OpenAI text
 
-Credential-free fixture: `tests/fixtures/cli-v1/job_videos.json`.
+See `tests/fixtures/cli-v1/job_azure.json`.
+
+{/* prettier-ignore */}
+```json
+{
+  "schema_version": 1,
+  "type": "job",
+  "job": {
+    "provider": "azure",
+    "provider_job_id": "batch_azure_text",
+    "provider_reference": "azure:batch_azure_text",
+    "routing_fingerprint": "4444444444444444444444444444444444444444444444444444444444444444",
+    "modality": "text",
+    "model": "azure/my-deployment",
+    "status": "completed",
+    "request_counts": {
+      "total": 2,
+      "completed": 2,
+      "failed": 0
+    }
+  }
+}
+```
+
+### `job` for videos
+
+See `tests/fixtures/cli-v1/job_videos.json`.
 
 {/* prettier-ignore */}
 ```json
@@ -54,12 +82,12 @@ Credential-free fixture: `tests/fixtures/cli-v1/job_videos.json`.
   "job": {
     "record_id": "bw_aaaabbbbccccddddeeeeffff00001111",
     "name": "example-videos",
-    "provider": "azure",
-    "provider_job_id": "batch_azure_videos",
-    "provider_reference": "azure:batch_azure_videos",
+    "provider": "xai",
+    "provider_job_id": "batch_xai_videos",
+    "provider_reference": "xai:batch_xai_videos",
     "routing_fingerprint": "3333333333333333333333333333333333333333333333333333333333333333",
     "modality": "videos",
-    "model": "azure/sora-2",
+    "model": "xai/grok-imagine-video-1.5",
     "status": "completed",
     "request_counts": {
       "total": 2,
@@ -75,9 +103,9 @@ Credential-free fixture: `tests/fixtures/cli-v1/job_videos.json`.
 }
 ```
 
-### `result`
+### `result` for moderation
 
-Credential-free fixture: `tests/fixtures/cli-v1/result_moderation.json`.
+See `tests/fixtures/cli-v1/result_moderation.json`.
 
 {/* prettier-ignore */}
 ```json
@@ -101,9 +129,9 @@ Credential-free fixture: `tests/fixtures/cli-v1/result_moderation.json`.
 }
 ```
 
-### `result`
+### `result` for transcription
 
-Credential-free fixture: `tests/fixtures/cli-v1/result_transcription.json`.
+See `tests/fixtures/cli-v1/result_transcription.json`.
 
 {/* prettier-ignore */}
 ```json
@@ -126,9 +154,9 @@ Credential-free fixture: `tests/fixtures/cli-v1/result_transcription.json`.
 }
 ```
 
-### `result`
+### `result` for videos
 
-Credential-free fixture: `tests/fixtures/cli-v1/result_videos.json`.
+See `tests/fixtures/cli-v1/result_videos.json`.
 
 {/* prettier-ignore */}
 ```json
@@ -151,7 +179,7 @@ Credential-free fixture: `tests/fixtures/cli-v1/result_videos.json`.
 
 ### `snapshot`
 
-Credential-free fixture: `tests/fixtures/cli-v1/snapshot.json`.
+See `tests/fixtures/cli-v1/snapshot.json`.
 
 {/* prettier-ignore */}
 ```json
@@ -177,9 +205,9 @@ Credential-free fixture: `tests/fixtures/cli-v1/snapshot.json`.
 }
 ```
 
-### `result`
+### `result` for images
 
-Credential-free fixture: `tests/fixtures/cli-v1/result.json`.
+See `tests/fixtures/cli-v1/result.json`.
 
 {/* prettier-ignore */}
 ```json
@@ -197,6 +225,11 @@ Credential-free fixture: `tests/fixtures/cli-v1/result.json`.
     ],
     "response": {
       "providerField": "preserved"
+    },
+    "usage": {
+      "input_tokens": 28,
+      "output_tokens": 960,
+      "total_tokens": 988
     }
   },
   "materialization": {
@@ -219,7 +252,7 @@ Credential-free fixture: `tests/fixtures/cli-v1/result.json`.
 
 ### `job_list`
 
-Credential-free fixture: `tests/fixtures/cli-v1/job_list.json`.
+See `tests/fixtures/cli-v1/job_list.json`.
 
 {/* prettier-ignore */}
 ```json
@@ -235,7 +268,7 @@ Credential-free fixture: `tests/fixtures/cli-v1/job_list.json`.
       "provider_reference": "openai:batch_example",
       "routing_fingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
       "modality": "images",
-      "model": "openai/gpt-image-1",
+      "model": "openai/gpt-image-2.6-flare",
       "status": "completed",
       "request_counts": {
         "total": 2,
@@ -254,7 +287,7 @@ Credential-free fixture: `tests/fixtures/cli-v1/job_list.json`.
 
 ### `result_list`
 
-Credential-free fixture: `tests/fixtures/cli-v1/result_list.json`.
+See `tests/fixtures/cli-v1/result_list.json`.
 
 {/* prettier-ignore */}
 ```json
@@ -273,6 +306,11 @@ Credential-free fixture: `tests/fixtures/cli-v1/result_list.json`.
       ],
       "response": {
         "providerField": "preserved"
+      },
+      "usage": {
+        "input_tokens": 28,
+        "output_tokens": 960,
+        "total_tokens": 988
       }
     }
   ],
@@ -296,7 +334,7 @@ Credential-free fixture: `tests/fixtures/cli-v1/result_list.json`.
 
 ### `run`
 
-Credential-free fixture: `tests/fixtures/cli-v1/run.json`.
+See `tests/fixtures/cli-v1/run.json`.
 
 {/* prettier-ignore */}
 ```json
@@ -311,7 +349,7 @@ Credential-free fixture: `tests/fixtures/cli-v1/run.json`.
     "provider_reference": "openai:batch_example",
     "routing_fingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
     "modality": "images",
-    "model": "openai/gpt-image-1",
+    "model": "openai/gpt-image-2.6-flare",
     "status": "completed",
     "request_counts": {
       "total": 2,
@@ -350,6 +388,11 @@ Credential-free fixture: `tests/fixtures/cli-v1/run.json`.
       ],
       "response": {
         "providerField": "preserved"
+      },
+      "usage": {
+        "input_tokens": 28,
+        "output_tokens": 960,
+        "total_tokens": 988
       }
     }
   ],
@@ -373,7 +416,7 @@ Credential-free fixture: `tests/fixtures/cli-v1/run.json`.
 
 ### `paths`
 
-Credential-free fixture: `tests/fixtures/cli-v1/paths.json`.
+See `tests/fixtures/cli-v1/paths.json`.
 
 {/* prettier-ignore */}
 ```json
@@ -393,7 +436,7 @@ Credential-free fixture: `tests/fixtures/cli-v1/paths.json`.
 
 ### `config_validation`
 
-Credential-free fixture: `tests/fixtures/cli-v1/config_validation.json`.
+See `tests/fixtures/cli-v1/config_validation.json`.
 
 {/* prettier-ignore */}
 ```json
@@ -414,7 +457,7 @@ Credential-free fixture: `tests/fixtures/cli-v1/config_validation.json`.
 
 ### `config_view`
 
-Credential-free fixture: `tests/fixtures/cli-v1/config_view.json`.
+See `tests/fixtures/cli-v1/config_view.json`.
 
 {/* prettier-ignore */}
 ```json
@@ -424,7 +467,7 @@ Credential-free fixture: `tests/fixtures/cli-v1/config_view.json`.
   "path": "/home/example/.config/batchwork/config.toml",
   "profile": "work",
   "models": {
-    "text": "openai/gpt-5.6-sol"
+    "text": "openai/gpt-6-luna"
   },
   "providers": {
     "openai": {
@@ -444,7 +487,7 @@ Credential-free fixture: `tests/fixtures/cli-v1/config_view.json`.
 
 ### `registry_check`
 
-Credential-free fixture: `tests/fixtures/cli-v1/registry_check.json`.
+See `tests/fixtures/cli-v1/registry_check.json`.
 
 {/* prettier-ignore */}
 ```json
@@ -453,14 +496,14 @@ Credential-free fixture: `tests/fixtures/cli-v1/registry_check.json`.
   "type": "registry_check",
   "path": "/home/example/.local/share/batchwork/registry.sqlite3",
   "ok": true,
-  "user_version": 1,
+  "user_version": 4,
   "integrity": "ok"
 }
 ```
 
 ### `registry_prune_plan`
 
-Credential-free fixture: `tests/fixtures/cli-v1/registry_prune_plan.json`.
+See `tests/fixtures/cli-v1/registry_prune_plan.json`.
 
 {/* prettier-ignore */}
 ```json
@@ -478,7 +521,7 @@ Credential-free fixture: `tests/fixtures/cli-v1/registry_prune_plan.json`.
 
 ### `registry_change`
 
-Credential-free fixture: `tests/fixtures/cli-v1/registry_change.json`.
+See `tests/fixtures/cli-v1/registry_change.json`.
 
 {/* prettier-ignore */}
 ```json
@@ -496,7 +539,7 @@ Credential-free fixture: `tests/fixtures/cli-v1/registry_change.json`.
 
 ### `image_manifest`
 
-Credential-free fixture: `tests/fixtures/cli-v1/image_manifest.json`.
+See `tests/fixtures/cli-v1/image_manifest.json`.
 
 {/* prettier-ignore */}
 ```json
@@ -520,11 +563,11 @@ Credential-free fixture: `tests/fixtures/cli-v1/image_manifest.json`.
 
 ## Error envelope
 
-Expected machine failures write exactly one `error` envelope to stderr. `error.code` is the stable recovery key; `message` is explanatory text.
+When a command fails, the CLI writes one `error` record to stderr. Use `error.code` to decide what to do next. The wording of `message` can change.
 
 ### Accepted but not recorded
 
-This representative fixture preserves direct provider identity after remote acceptance and local registry failure.
+Here the provider accepted a job, but the CLI couldn't save it locally. Keep the provider reference in `error.job` and use it to resume.
 
 {/* prettier-ignore */}
 ```json
@@ -550,6 +593,7 @@ This representative fixture preserves direct provider identity after remote acce
         "batchwork",
         "status",
         "openai:batch_example",
+        "--no-profile",
         "--api-key-env",
         "EXAMPLE_OPENAI_API_KEY"
       ]
@@ -560,7 +604,7 @@ This representative fixture preserves direct provider identity after remote acce
 
 ## Error-code examples
 
-Each stable error code below has its own credential-free fixture generated from the same typed catalog.
+Each example corresponds to a [stable error code](/docs/guides/cli-exits).
 
 ### `internal_error`
 

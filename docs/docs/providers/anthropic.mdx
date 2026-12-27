@@ -1,9 +1,9 @@
 ---
 title: Anthropic
-description: "Anthropic Message Batches in Batchwork with inline submission and same-origin streamed results through the typed client."
+description: "Submit Claude Message Batches with tools, documents or a JSON schema. Set a token budget and read results one line at a time."
 ---
 
-Anthropic accepts Message Batches inline rather than through a JSONL upload. Batchwork translates messages and tools into Anthropic-native blocks, polls the batch object, and streams the provider’s JSONL results URL.
+Send Claude a list of requests in one API call. Anthropic returns a batch ID, then makes the results available as JSONL when the job finishes.
 
 ## At a glance
 
@@ -26,10 +26,10 @@ from batchwork import BatchRequest, Batchwork
 
 async with Batchwork() as client:
     job = await client.batch(
-        model="anthropic/claude-sonnet-4-6",
+        model="anthropic/claude-sonnet-5-6",
         requests=[
-            BatchRequest(custom_id="a", prompt="Summarize the first report."),
-            BatchRequest(custom_id="b", prompt="Summarize the second report."),
+            BatchRequest(custom_id="a", prompt="Extract the date. The first shipment arrived on 3 March."),
+            BatchRequest(custom_id="b", prompt="Extract the date. The invoice was paid on 10 April."),
         ],
     )
 ```
@@ -42,48 +42,68 @@ async with Batchwork() as client:
 4. `results()` streams JSONL from the returned `results_url`.
 5. `cancel()` calls `/v1/messages/batches/{id}/cancel`.
 
-Batch-level `metadata=` is rejected before provider work. Anthropic request-level user metadata remains available through provider options.
+To attach an identifier to a single request, use `provider_options` with Anthropic’s `metadata` key. Batchwork rejects `metadata=` on the batch itself.
 
 ## Messages and tools
 
-Consecutive user/tool messages and assistant messages are grouped into Anthropic-native content blocks. System messages move to the top-level system field where possible. Tools, tool results, thinking blocks, files, documents, citations, cache control, MCP servers, containers, and structured output receive provider-specific translation.
+Batchwork groups consecutive messages into Anthropic content blocks and moves the system prompt to the top-level `system` field when possible. It converts tool calls and results, thinking blocks, documents, citations, cache controls, MCP servers and containers to Anthropic’s format.
 
-## Model-aware settings
+## Structured output
 
-- A default `max_tokens` is selected when omitted and capped for recognized models.
-- Enabling thinking without a budget defaults the thinking budget to 1,024 tokens.
-- Thinking can increase `max_tokens` and remove temperature, top-k, and top-p.
-- Known models that reject sampling do not receive sampling fields.
-- Known compatible models do not receive both temperature and top-p together.
+If you plan to load the answers into a table, give Claude a JSON schema. Batchwork sends `outputFormat` as `output_config.format` alongside any `effort` setting. Parse the returned JSON from `result.text` after you’ve checked the item status.
 
-Anthropic provider options include speed, inference geography, fallbacks, cache control, user metadata, MCP/container settings, context management, output effort, thinking, tool controls, document context/citations, and strict-tool behavior where supported.
+```python
+options = {
+    "anthropic": {
+        "outputFormat": {
+            "type": "json_schema",
+            "schema": {
+                "type": "object",
+                "properties": {"date": {"type": "string"}},
+                "required": ["date"],
+                "additionalProperties": False,
+            },
+        }
+    }
+}
+request = BatchRequest(prompt="Extract the date. Payment arrived on 10 April.", provider_options=options)
+```
 
-## CLI capability contract
+## Token limits and thinking
 
-The CLI uses Anthropic's native Messages endpoint; `--endpoint` is not accepted. Implemented request-root provider-option keys are exactly:
+Set `max_output_tokens` to limit each answer. For recognized Claude 5 models, Batchwork defaults to 128,000 tokens and caps larger requests at that value. It omits sampling controls for models that reject them. On older models that accept only one of `temperature` or `top_p`, temperature takes priority.
 
-`cacheControl`, `container`, `contextManagement`, `disableParallelToolUse`, `effort`, `fallbacks`, `inferenceGeo`, `mcpServers`, `metadata`, `speed`, `taskBudget`, `thinking`, and `toolStreaming`.
+When you explicitly enable thinking without a budget, Batchwork allows 1,024 thinking tokens. It adds the budget to the requested output limit, up to the model cap. If `thinking.type` is `enabled` or `adaptive`, remove `temperature`, `top_k` and `top_p` before submitting.
 
-Unknown keys fail local preflight. `cacheControl`, `container`, `contextManagement`, `metadata`, `taskBudget`, and `thinking` are objects; `fallbacks` and `mcpServers` are arrays; `disableParallelToolUse` and `toolStreaming` are booleans. When `thinking.type` is `enabled` or `adaptive`, canonical `temperature`, `top_k`, and `top_p` conflict and fail rather than being silently removed. Canonical frequency/presence penalties and seed are unsupported.
+## CLI options
 
-Submission-level batch metadata is unsupported and rejected before provider work. Anthropic text batches retain the package-wide 50,000-request, 20 MiB/request, and 200 MiB aggregate bounds unless a lower provider/model limit is known.
+Omit `--endpoint`. The CLI selects the Messages API and checks these options before submission.
+
+| Value | Keys |
+| --- | --- |
+| Object | `cacheControl`, `container`, `contextManagement`, `metadata`, `outputFormat`, `taskBudget`, `thinking` |
+| Array | `fallbacks`, `mcpServers` |
+| Boolean | `disableParallelToolUse`, `toolStreaming` |
+| String | `effort`, `inferenceGeo`, `speed` |
+
+Unknown keys, frequency and presence penalties, and `seed` fail locally. The default limits are 50,000 requests, 20 MiB per request and 200 MiB per batch. Your model may impose a lower limit.
 
 ## Media and security
 
-Supported image and PDF URLs can be passed directly to Anthropic. Other media sources are resolved before serialization.
+Anthropic can fetch supported image and PDF URLs directly. Batchwork resolves other media sources before submission.
 
-The provider-returned `results_url` must match the configured Anthropic API scheme, normalized host, and effective port. Embedded credentials, cross-origin hosts, alternate ports, and HTTP downgrade are rejected before fetching. This also applies when using a custom gateway.
+Before downloading results, Batchwork checks that `results_url` has the same scheme, host and effective port as your configured Anthropic API. It rejects embedded credentials, a different host or port, and a switch from HTTPS to HTTP. The same checks apply to a custom gateway.
 
 ## Results
 
-Successful items concatenate Anthropic text blocks into `result.text`, normalize usage, and retain the raw message in `result.response`. Tool-use and other non-text blocks remain available through the raw response. Provider errored, expired, and canceled items map to normalized result statuses.
-
-Anthropic does not support embedding or image-generation output through Batchwork.
+For each successful request, `result.text` joins the text blocks and `result.usage` records the token counts Anthropic reported. The full message in `result.response` includes tool calls and other non-text blocks. Check the item status for errors, expiration or cancellation. Batchwork supports text output only for Anthropic.
 
 ## Official references
 
-- [Anthropic Message Batches](https://docs.anthropic.com/en/docs/build-with-claude/batch-processing)
-- [Anthropic vision](https://docs.anthropic.com/en/docs/build-with-claude/vision)
-- [Anthropic PDF support](https://docs.anthropic.com/en/docs/build-with-claude/pdf-support)
+- [Anthropic Message Batches](https://platform.claude.com/docs/en/build-with-claude/batch-processing)
+- [Claude models](https://platform.claude.com/docs/en/models/overview)
+- [Structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)
+- [Anthropic vision](https://platform.claude.com/docs/en/build-with-claude/vision)
+- [Anthropic PDF support](https://platform.claude.com/docs/en/build-with-claude/pdf-support)
 
 See [Text and messages](/docs/modalities/text), [Results](/docs/guides/results), and [Security](/docs/guides/security).

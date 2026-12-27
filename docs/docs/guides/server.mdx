@@ -3,24 +3,26 @@ title: Polling and webhooks
 description: "Track provider jobs with BatchPoller, poll from a scheduler, and deliver signed webhook completion events safely."
 ---
 
-`BatchPoller` moves long-running provider work out of an HTTP request. Track each batch once, run `tick()` from a worker or scheduler, and deliver a completion callback or signed webhook when the provider reaches a terminal state.
+If your web app accepts a batch, it can return the job ID straight away. Register the job with `BatchPoller` and have a worker call `tick()` on a schedule. When the job finishes, the poller calls your handler or sends a webhook.
 
 ## Create a poller
 
 ```python
+import os
+
 from batchwork import BatchPoller, ProviderCredentials, create_memory_store
 
 poller = BatchPoller(
     create_memory_store(),
-    credentials=ProviderCredentials(api_key="..."),
+    credentials=ProviderCredentials(api_key=os.environ["OPENAI_API_KEY"]),
 )
 ```
 
-Use `create_redis_store()` for durable tracking; see [Stores](/docs/guides/stores). A credential resolver can return provider-specific credentials when one poller tracks multiple providers.
+This example tracks jobs for one OpenAI account in memory. For several providers, pass a function that takes a `BatchProvider` and returns the right credentials. Use `create_redis_store()` if jobs need to survive restarts. See [Stores](/docs/guides/stores).
 
 ## Track a submitted job
 
-`track()` accepts a `TrackTarget`, not the `BatchJob` itself:
+Build a `TrackTarget` from the job returned by your submission. Replace the example URL with the endpoint that should receive the completion event.
 
 ```python
 from batchwork import TrackTarget
@@ -34,11 +36,11 @@ target = TrackTarget(
 await poller.track(
     target,
     webhook_url="https://app.example/webhooks/batch",
-    secret="replace-with-a-secret",
+    secret=os.environ["BATCHWORK_WEBHOOK_SECRET"],
 )
 ```
 
-A tracked record must have an outbound `webhook_url` unless the poller was created with an in-process `on_complete` callback.
+Set `secret` to sign each delivery. If you omit it, the poller sends an unsigned request. To handle completion in the worker, pass `on_complete` when you create the poller. That callback takes priority over a webhook and lets you omit `webhook_url`.
 
 ## Run one scheduler tick
 
@@ -47,9 +49,9 @@ result = await poller.tick()
 print(result.checked, result.delivered, result.failed)
 ```
 
-`tick()` lists undelivered records, polls them serially to avoid provider bursts, updates non-terminal status changes, and delivers terminal records. By default an error stops the tick. Supply `on_error` to collect failures into `TickResult.failed` and continue.
+Each tick checks undelivered jobs one by one, updates their status and delivers completed, canceled, expired or failed jobs. The first error normally stops the tick. Supply `on_error` to continue and collect failures in `result.failed`.
 
-Always close the poller or use it as an async context manager:
+Call `await poller.aclose()` when the worker stops, or use an async context manager.
 
 ```python
 async with BatchPoller(store, credentials=credentials) as poller:
@@ -58,20 +60,20 @@ async with BatchPoller(store, credentials=credentials) as poller:
 
 ## Signed outbound delivery
 
-Outbound events use Standard Webhooks-compatible HMAC-SHA256 headers. The event ID remains stable for consumer idempotency; each network attempt gets a distinct delivery ID for replay protection.
+With a secret configured, Batchwork signs each delivery using Standard Webhooks-compatible HMAC-SHA256 headers. The event ID stays the same across retries. Each delivery attempt has its own ID so the receiver can detect a replay.
 
-Destinations must use HTTPS, contain no URL credentials, and resolve only to globally routable addresses. Delivery is pinned to validated addresses and redirects fail. See [Security](/docs/guides/security#outbound-webhooks).
+Use a public HTTPS destination without credentials in the URL. Batchwork checks every resolved address and connects only to validated addresses. It won’t follow redirects. See [Security](/docs/guides/security#outbound-webhooks).
 
-Delivery is at least once: Batchwork performs the side effect before persisting `delivered_at`. Consumers must deduplicate by stable event ID.
+The poller records `delivered_at` after your handler or endpoint succeeds. A crash between those steps can deliver the same event twice. Deduplicate using the stable event ID.
 
 ## Verify an inbound Batchwork webhook
 
-Verify the exact raw body before parsing JSON:
+Verify the original request bytes before parsing JSON. If your handler needs to release a delivery for retry, use `verify_webhook()` to keep the replay claim.
 
 ```python
-from batchwork import verify_batch_webhook
+from batchwork import BatchWebhookEvent, verify_webhook
 
-verified = await verify_batch_webhook(
+verified = await verify_webhook(
     request.headers,
     await request.body(),
     signing_secret,
@@ -79,18 +81,18 @@ verified = await verify_batch_webhook(
 )
 
 try:
-    event = verified.event
+    event = BatchWebhookEvent.model_validate_json(verified.body)
     await handle_event(event)
 except Exception:
     await verified.release()
     raise
 ```
 
-Release the replay claim only when handling failed and the delivery should be retried.
+Only release a claim after handling fails and you want to accept the same signed delivery again. If you just need a parsed `BatchWebhookEvent`, use `verify_batch_webhook()`. It verifies the signature and returns the event directly.
 
 ## OpenAI native webhooks
 
-OpenAI native `batch.*` events can enter the same poller completion path:
+For OpenAI’s native `batch.*` notifications, pass your OpenAI signing secret to `handle_openai_webhook()`.
 
 ```python
 response = await poller.handle_openai_webhook(
@@ -101,6 +103,6 @@ response = await poller.handle_openai_webhook(
 )
 ```
 
-The helper verifies the signed event, ignores unrelated events, retrieves authoritative provider state, and suppresses duplicate delivery. Batchwork is framework-neutral: return `response.status_code`, `response.body`, and `response.headers` through your framework.
+The helper verifies the signature, ignores unrelated events, checks the current status with OpenAI and suppresses duplicate delivery. Return `response.status_code`, `response.body` and `response.headers` using your HTTP framework.
 
-Other providers use managed polling; there is no provider-specific inbound handler for them.
+For the other seven providers, schedule `poller.tick()`.

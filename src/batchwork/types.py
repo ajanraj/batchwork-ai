@@ -87,10 +87,14 @@ class ModelKind(StrEnum):
     COMPLETION = "completion"
 
 
+def default_model_kind(provider: BatchProvider | None) -> ModelKind:
+    return ModelKind.RESPONSES if provider is BatchProvider.XAI else ModelKind.CHAT
+
+
 class ModelSpec(BatchworkModel):
     provider: BatchProvider
     model_id: str = Field(min_length=1)
-    kind: ModelKind = ModelKind.CHAT
+    kind: ModelKind = Field(default_factory=lambda data: default_model_kind(data.get("provider")))
 
 
 class ProviderCredentials(BatchworkModel):
@@ -433,7 +437,8 @@ class ProviderToolChoice(BatchworkModel):
     tool_name: str = Field(min_length=1)
 
 
-ToolChoice: TypeAlias = Literal["auto", "none", "required"] | NamedToolChoice | ProviderToolChoice
+LiteralToolChoice: TypeAlias = Literal["auto", "none", "required"]
+ToolChoice: TypeAlias = LiteralToolChoice | NamedToolChoice | ProviderToolChoice
 
 
 class BatchRequestSettings(BatchworkModel):
@@ -481,22 +486,26 @@ class BatchEmbeddingRequest(BatchEmbeddingRequestSettings):
 BatchEmbeddingDefaults = BatchEmbeddingRequestSettings
 
 
+_ImageSize = Annotated[str, Field(pattern=r"^(auto|[0-9]+x[0-9]+)$")]
+_ImageAspectRatio = Annotated[str, Field(pattern=r"^(auto|[0-9]+(\.[0-9]+)?:[0-9]+(\.[0-9]+)?)$")]
+
+
 class BatchImageRequest(BatchworkModel):
     prompt: str = Field(min_length=1)
-    aspect_ratio: str | None = Field(default=None, pattern=r"^\d+:\d+$")
+    aspect_ratio: _ImageAspectRatio | None = None
     custom_id: str | None = None
     n: int | None = Field(default=None, ge=1)
     provider_options: ProviderOptions | None = None
     seed: int | None = None
-    size: str | None = Field(default=None, pattern=r"^\d+x\d+$")
+    size: _ImageSize | None = None
 
 
 class BatchImageDefaults(BatchworkModel):
-    aspect_ratio: str | None = Field(default=None, pattern=r"^\d+:\d+$")
+    aspect_ratio: _ImageAspectRatio | None = None
     n: int = Field(default=1, ge=1)
     provider_options: ProviderOptions | None = None
     seed: int | None = None
-    size: str | None = Field(default=None, pattern=r"^\d+x\d+$")
+    size: _ImageSize | None = None
 
 
 class BatchImageFileRef(BatchworkModel):
@@ -517,14 +526,14 @@ class BatchImageEditRequest(BatchworkModel):
     mask: BatchImageRef | None = None
     n: int | None = Field(default=None, ge=1)
     provider_options: ProviderOptions | None = None
-    size: str | None = Field(default=None, pattern=r"^\d+x\d+$")
+    size: _ImageSize | None = None
 
 
 class BatchImageEditDefaults(BatchworkModel):
     mask: BatchImageRef | None = None
     n: int = Field(default=1, ge=1)
     provider_options: ProviderOptions | None = None
-    size: str | None = Field(default=None, pattern=r"^\d+x\d+$")
+    size: _ImageSize | None = None
 
 
 class BatchTranscriptionRequest(BatchworkModel):
@@ -743,8 +752,7 @@ def resolve_model(model: str | ModelSpec) -> ModelSpec:
         provider = BatchProvider(provider_name)
     except ValueError as error:
         raise UnsupportedProviderError(provider_name) from error
-    kind = ModelKind.RESPONSES if provider is BatchProvider.XAI else ModelKind.CHAT
-    return ModelSpec(provider=provider, model_id=model_id, kind=kind)
+    return ModelSpec(provider=provider, model_id=model_id)
 
 
 def provider_from_ref(ref: BatchRef) -> BatchProvider:

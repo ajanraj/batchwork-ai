@@ -1,68 +1,72 @@
 ---
 title: FAQ
-description: "Answers on batch pricing, timing, failures, media handling, provider differences, resumability, and production operation with Batchwork."
+description: "Find answers about batch prices, wait times, missing results, token counts and how to pick up a job after a timeout."
 ---
 
 ## Does Batchwork make requests cheaper?
 
-Batchwork uses provider-native batch APIs. Providers commonly price eligible batch requests up to 50% below standard synchronous requests, but Batchwork does not set or guarantee pricing. Check the selected provider, endpoint, model, and current pricing page.
+Your provider sets the price. An eligible batch request can cost up to 50% less than the same synchronous request. Check the provider’s price for your model and endpoint before you submit.
 
 ## How long does a batch take?
 
-Provider processing is asynchronous. Batches often take minutes and may take up to 24 hours depending on the provider, model, queue, and workload. Submission returns a `BatchJob` immediately.
+The provider can finish in minutes or take up to 24 hours, depending on the queue, model and workload. You get a `BatchJob` as soon as the provider accepts the submission.
 
 ## Are results returned in request order?
 
-No. Correlate every result through `custom_id`. When omitted, Batchwork assigns `request-{index}` before submission.
+No. Match each result to its input using `custom_id`. Batchwork assigns `request-0`, `request-1` and so on if you leave it out.
 
 ## Can some items fail while the batch completes?
 
-Yes. A completed provider batch can contain succeeded, errored, expired, and canceled items. Process `result.status` for each record.
+Yes. Check `result.status` on each item. Even in a completed job, individual requests can fail, expire or be canceled.
+
+## Why does the CLI show a dash for tokens?
+
+A dash means the count is unknown. `batchwork list` only shows saved counts and works offline. Refresh a registered job with `status` or collect the results. See [token usage](/docs/cli#token-usage) for the difference between provider totals and partial counts.
 
 ## Does `results()` stream model tokens?
 
-No. It streams completed result records from provider files, inline responses, or paginated endpoints. Provider token streaming is disabled for asynchronous batch requests.
+No. Each iteration gives you a finished item. Batchwork reads it from a file, an inline response or a page of results.
 
 ## Can a job be resumed after a restart?
 
-Yes. Persist the provider batch ID and provider, construct `BatchRef`, then call `get_batch()`. The resumed process must supply provider credentials.
+Yes. From the CLI, use `batchwork list` to find the saved job, then `batchwork status JOB`. In Python, use `client.get_batch()` with a `BatchRef` containing the provider and job ID. You’ll still need the account’s credentials. See [Resume in another process](/docs/guides/jobs#resume-in-another-process).
 
 ## Do I need provider SDKs?
 
-No. Batchwork uses HTTPX and Pydantic directly. The optional Redis store requires the `batchwork[redis]` extra.
+No. Batchwork uses HTTPX and Pydantic directly. For Upstash Redis, install `batchwork-ai[redis]`.
 
 ## Which providers support embeddings and image generation?
 
-Embeddings: OpenAI, Google Gemini, and Mistral. Image generation: OpenAI, Google Gemini, and xAI. Image edits: OpenAI and xAI. Moderation: OpenAI and Mistral. Transcription: Groq, Mistral, and Together AI. Translation: Groq and Together AI. Video: xAI only. All eight providers support text output.
+OpenAI and Google Gemini support both. Mistral also offers embeddings, and xAI also generates images. See the [provider table](/docs/providers#output-modalities) for image edits, moderation, audio and video. All eight providers support text.
 
-## Does “Images: No” mean a provider cannot read images?
+## Can a model read an image if it can’t generate one?
 
-No. Output modality and input media are separate. OpenAI, Azure OpenAI, Anthropic, Google, Groq, Mistral, Together AI, and xAI have different text-request image-input paths even when image generation is unsupported.
+Yes. A vision model can take a photo as input and return a caption. See [text inputs by provider](/docs/providers#text-request-input-media).
 
 ## What are `provider_options`?
 
-They expose provider-specific request fields without weakening the shared request model. Keys generally use SDK-style camelCase and are nested under the provider name. Applicability depends on provider, endpoint, and model.
+Use `provider_options` for settings that belong to a particular API. For example, `{"groq": {"includeReasoning": False}}` asks a compatible Groq model to leave reasoning out of its answer. Each [provider page](/docs/providers) lists the exact keys and endpoints.
 
 ## Are all generic request fields sent to every provider?
 
-No. Batchwork deliberately renames, nests, constrains, or removes fields according to provider behavior. Provider pages list important translations and ignored fields.
+No. For example, Mistral calls `seed` by the name `random_seed`. Batchwork translates supported fields and rejects known conflicts before submission. See the provider pages for model-specific details.
 
 ## Are remote URLs always downloaded and validated by Batchwork?
 
-No. URLs that Batchwork fetches pass through `DefaultMediaResolver` protections. Some provider-supported URLs are passed directly to the provider and are fetched under the provider’s policy; Batchwork does not DNS-check, size-check, or inspect those resources.
+No. `DefaultMediaResolver` checks URLs when Batchwork downloads the file. Some [URLs go directly to the provider](/docs/guides/security#provider-direct-urls), which controls the download. Batchwork can’t check that destination’s DNS, file size or contents.
 
 ## Can I use a gateway or custom base URL?
 
-Yes. Set the provider base-URL environment variable or pass `base_url`/`ProviderCredentials`. Custom endpoints and headers are trusted application configuration, but base URLs must use HTTPS and cannot contain userinfo, a query, or a fragment. HTTP is allowed only for the exact host `localhost` or a literal loopback IP such as `127.0.0.1` or `::1`; hostnames that resolve to loopback do not qualify. This is intentional hardening. Anthropic additionally requires its provider-returned results URL to match the configured API origin.
+Yes. Set the [provider’s base URL variable](/docs/configuration#environment-variables), pass `base_url`, or use `ProviderCredentials`. The destination receives your credentials. Use HTTPS without embedded credentials, a query or a fragment. For local HTTP, use `localhost` or a literal loopback address such as `127.0.0.1` or `::1`. Anthropic’s results URL must match the configured API origin.
 
 ## Should a web request call `job.wait()`?
 
-Usually not. In-process waiting is suitable for scripts and workers. Services should persist a tracking target and run `BatchPoller.tick()` from a scheduler, or accept OpenAI native webhooks, then deliver a signed completion event.
+In a web app, save the job ID and return a response. Have a worker call `BatchPoller.tick()` on a schedule, or receive OpenAI’s native webhooks. A script or worker can call `job.wait()` directly.
 
 ## Is webhook delivery exactly once?
 
-No. Portable delivery is at least once. Use stable event identity and a replay/idempotency store to deduplicate processing. Each delivery attempt receives a distinct replay-safe delivery ID.
+No. A receiver can get the same event more than once. Use the stable event ID to deduplicate work and the distinct delivery ID to [detect replays](/docs/guides/security#signatures-and-replay-protection).
 
-## Why are results unavailable after a completed-looking status?
+## Why does a completed job have no results yet?
 
-Provider state and result artifacts can become visible at slightly different times. Batchwork raises a concrete error instead of returning partial or silently missing output. Poll again after a short delay when the provider has not exposed results yet.
+A provider can report completion before the output file is available. Wait a moment, check the same job again and retry retrieval. You don’t need to submit the inputs a second time.

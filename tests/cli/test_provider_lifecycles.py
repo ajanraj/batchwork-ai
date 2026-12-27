@@ -147,7 +147,10 @@ def _anthropic_results() -> bytes:
                 "custom_id": "request-0",
                 "result": {
                     "type": "succeeded",
-                    "message": {"content": [{"type": "text", "text": "hello"}]},
+                    "message": {
+                        "content": [{"type": "text", "text": "hello"}],
+                        "usage": {"input_tokens": 10, "output_tokens": 4},
+                    },
                 },
             }
         )
@@ -194,7 +197,14 @@ def _google_snapshot(
                                     ]
                                 }
                                 if image
-                                else {"candidates": [{"content": {"parts": [{"text": "hello"}]}}]}
+                                else {
+                                    "candidates": [{"content": {"parts": [{"text": "hello"}]}}],
+                                    "usageMetadata": {
+                                        "promptTokenCount": 10,
+                                        "candidatesTokenCount": 4,
+                                        "totalTokenCount": 17,
+                                    },
+                                }
                             ),
                         }
                     ]
@@ -458,7 +468,14 @@ def test_installed_text_lifecycle_for_each_provider(
 
         results = _run(tmp_path, "results", *direct)
         assert results.returncode == 0, results.stderr
-        assert json.loads(results.stdout)["results"][0]["text"] == "hello"
+        item = json.loads(results.stdout)["results"][0]
+        assert item["text"] == "hello"
+        if case.provider in {"anthropic", "google"}:
+            assert item["usage"] == {
+                "input_tokens": 10,
+                "output_tokens": 4,
+                "total_tokens": 17 if case.provider == "google" else 14,
+            }
 
         handler.requests = []
         handler.cancel_pending = True
@@ -479,7 +496,7 @@ def test_installed_embedding_lifecycle_for_each_provider(
 ) -> None:
     source = tmp_path / "embeddings.jsonl"
     source.write_text('{"value":"hello"}\n')
-    dimension_args = [] if case.provider == "mistral" else ["--dimensions", "3"]
+    dimension_args = ["--dimensions", "3"]
     with _provider_server(case, embedding=True) as (base_url, handler):
         ran = _run(
             tmp_path,
@@ -715,7 +732,7 @@ base_url = "{base_url}"
         )
         assert request == {
             "custom_id": "request-0",
-            "body": {"input": ["hello"], "encoding_format": "float"},
+            "body": {"input": ["hello"], "encoding_format": "float", "output_dimension": 3},
         }
         create = next(body for path, body in handler.bodies if path == "/v1/batch/jobs")
         assert json.loads(create) == {

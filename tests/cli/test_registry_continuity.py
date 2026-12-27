@@ -6,11 +6,15 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 
 from batchwork.cli._commands import cli
+from batchwork.cli._config import ConfigError, ProviderConfig
+from batchwork.cli._lifecycle import LifecycleOptions, resolve_job
 from batchwork.cli._registry import RegistryRoute, adopt_job, insert_job, prune_jobs, update_job
-from batchwork.cli._submit_text import resolve_route_descriptor
+from batchwork.cli._state import RootOptions
+from batchwork.cli._submit_text import resolve_registered_route, resolve_route_descriptor
 from batchwork.types import BatchProvider, BatchRequestCounts, BatchSnapshot, BatchStatus
 
 FINGERPRINT = "1" * 64
@@ -85,6 +89,110 @@ def test_route_fingerprint_has_stable_canonical_vector() -> None:
     )
 
     assert route.fingerprint == "5abec0694826587a6913badfe801a411b2395e186f8d53b907eb7dfef7bb1f73"
+
+
+def test_azure_route_identifies_the_resource_and_rejects_a_url_as_a_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def resolve() -> RegistryRoute:
+        return resolve_route_descriptor(
+            BatchProvider.AZURE, api_key_env=None, base_url=None, header=(), header_env=()
+        )
+
+    monkeypatch.delenv("AZURE_BASE_URL", raising=False)
+    monkeypatch.setenv("AZURE_RESOURCE_NAME", "first")
+    first = resolve()
+    monkeypatch.setenv("AZURE_RESOURCE_NAME", "second")
+    assert first.base_url == "https://first.openai.azure.com/openai/v1"
+    assert first.fingerprint != resolve().fingerprint
+    monkeypatch.setenv("AZURE_RESOURCE_NAME", "example.org/path")
+    with pytest.raises(ConfigError, match="AZURE_BASE_URL"):
+        resolve()
+
+
+def test_azure_profile_matches_legacy_resource_job_but_rejects_an_explicit_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("AZURE_BASE_URL", raising=False)
+    monkeypatch.setenv("AZURE_RESOURCE_NAME", "original")
+    monkeypatch.setenv("AZURE_API_KEY", "test-key")
+    monkeypatch.setenv("TEST_HEADER", "Bearer test")
+    config = tmp_path / "config.toml"
+    config.write_text(
+        "schema_version = 1\n[profiles.work.providers.azure.header_env]\n"
+        'Authorization = "TEST_HEADER"\n'
+    )
+    registry = tmp_path / "registry.sqlite3"
+    # Captured with 0.3.0, which used the default key and omitted AZURE_RESOURCE_NAME.
+    route = RegistryRoute(
+        fingerprint="9c731b296a6932fbfc5a7b044be7751daad371d24f44acff9cbc5c1e08b8ee5b",
+        api_key_env="AZURE_API_KEY",
+        base_url=None,
+        headers={},
+        header_env={"authorization": "TEST_HEADER"},
+    )
+    insert_job(
+        registry,
+        name="legacy",
+        profile="work",
+        model="azure/reports",
+        route=route,
+        snapshot=_snapshot("batch_1").model_copy(update={"provider": BatchProvider.AZURE}),
+        registered_at=datetime.now(UTC),
+    )
+    with sqlite3.connect(registry) as connection:
+        connection.execute("PRAGMA user_version = 3")
+    root = RootOptions(config, registry, "work", None, False, False, None)
+    options = LifecycleOptions("legacy", None, None, (), (), None, False, None)
+    resumed = resolve_job(root, options)
+    assert resumed.route.registry == route
+    assert resumed.route.api_key == "test-key"
+
+    monkeypatch.setenv("AZURE_BASE_URL", "https://different.example/v1")
+    with pytest.raises(ConfigError, match="routing fingerprint"):
+        resolve_job(root, options)
+
+
+def test_azure_authorization_header_does_not_attach_an_unrelated_api_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    profile = ProviderConfig(
+        base_url="https://r.openai.azure.com", header_env={"authorization": "AZURE_TEST_AUTH"}
+    )
+
+    def resolve() -> RegistryRoute:
+        return resolve_route_descriptor(
+            BatchProvider.AZURE,
+            api_key_env=None,
+            base_url=None,
+            header=(),
+            header_env=(),
+            profile=profile,
+        )
+
+    monkeypatch.delenv("AZURE_API_KEY", raising=False)
+    monkeypatch.delenv("AZURE_OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("AZURE_TEST_AUTH", "Bearer test")
+    route = resolve()
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "unrelated-key")
+    assert resolve().fingerprint == route.fingerprint
+    resolved = resolve_registered_route(BatchProvider.AZURE, route)
+    assert resolved.api_key is None
+    assert resolved.headers == {"authorization": "Bearer test"}
+
+
+def test_xai_key_fallback_preserves_explicit_selection(monkeypatch: pytest.MonkeyPatch) -> None:
+    def variable(override: str | None = None) -> str | None:
+        return resolve_route_descriptor(
+            BatchProvider.XAI, api_key_env=override, base_url=None, header=(), header_env=()
+        ).api_key_env
+
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
+    monkeypatch.setenv("GROK_API_KEY", "fallback")
+    assert variable() == "GROK_API_KEY"
+    assert variable("XAI_API_KEY") == "XAI_API_KEY"
+    monkeypatch.setenv("XAI_API_KEY", "preferred")
+    assert variable() == "XAI_API_KEY"
 
 
 def test_record_id_shape_cannot_be_adopted_as_alias(tmp_path: Path) -> None:

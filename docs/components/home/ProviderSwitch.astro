@@ -2,12 +2,12 @@
 const providers = [
   {
     icon: "/logos/openai.svg",
-    model: "openai/gpt-5.6-sol",
+    model: "openai/gpt-6-luna",
     name: "OpenAI",
   },
   {
     icon: "/logos/anthropic.svg",
-    model: "anthropic/claude-sonnet-4-6",
+    model: "anthropic/claude-sonnet-5-6",
     name: "Anthropic",
   },
 ];
@@ -29,8 +29,8 @@ const codeLines = (model: string) => [
   <div class="home-shell">
     <div class="section-heading section-heading--center">
       <p class="section-kicker">Switch providers</p>
-      <h2 id="provider-switch-title">Change the model. Keep everything else.</h2>
-      <p>The same requests, job lifecycle, and result handling work across provider batch APIs.</p>
+      <h2 id="provider-switch-title">Try the same prompts on another model.</h2>
+      <p>With both API keys set, change one line to send these text requests to Anthropic instead of OpenAI.</p>
     </div>
 
     <div class="provider-switch__comparison">

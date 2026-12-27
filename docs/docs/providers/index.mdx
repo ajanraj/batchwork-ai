@@ -3,7 +3,7 @@ title: Providers
 description: "Compare provider modalities, input media, batch transport, metadata fields, and webhook behavior across all eight adapters."
 ---
 
-Batchwork exposes one lifecycle across eight provider-native batch APIs. The provider still controls models, pricing, limits, processing time, and supported request features.
+Start with what you need back. If you want a caption for a photo, look for a text model with image input. If you want a new picture, look for image generation. Each provider sets its own prices, model availability, quotas and processing times.
 
 ## Output modalities
 
@@ -20,32 +20,33 @@ Batchwork exposes one lifecycle across eight provider-native batch APIs. The pro
 
 ## Provider options
 
-Pass options with `--provider-options` or `--provider-options-file`. Keys use the exact SDK-style camel-case spelling documented on each provider page. Batchwork merges only the selected provider branch; per-record non-null values override defaults with a shallow merge.
+Pass a JSON object to `--provider-options` or load one with `--provider-options-file`. In Python, put the same object under the provider’s name in `provider_options`. For Azure deployments, use the `openai` key.
 
-OpenAI, Anthropic, Google, Groq, Mistral, and xAI reject unknown keys before provider upload. Together accepts trusted passthrough options but rejects fields reserved by the canonical request envelope. Canonical settings and provider options that control the same wire field fail as conflicts instead of silently overriding one another.
+For example, these two settings ask Groq to omit reasoning from the response.
 
-Exact text option keys:
+```bash
+batchwork submit text prompts.txt --model groq/openai/gpt-oss-20b --provider-options '{"includeReasoning":false}'
+```
 
-- OpenAI common: `forceReasoning`, `logprobs`, `promptCacheKey`, `promptCacheRetention`, `safetyIdentifier`, `serviceTier`, `systemMessageMode`, `user`. Chat additionally accepts `logitBias`, `maxCompletionTokens`, `metadata`, `parallelToolCalls`, `prediction`, `reasoningEffort`, `store`, `textVerbosity`. Responses additionally accepts `allowedTools`, `contextManagement`, `conversation`, `include`, `instructions`, `maxToolCalls`, `metadata`, `parallelToolCalls`, `previousResponseId`, `reasoningEffort`, `reasoningSummary`, `store`, `textVerbosity`, `truncation`. Completions accepts `echo`, `logitBias`, `logprobs`, `suffix`, `user`.
-- Anthropic: `cacheControl`, `container`, `contextManagement`, `disableParallelToolUse`, `effort`, `fallbacks`, `inferenceGeo`, `mcpServers`, `metadata`, `speed`, `taskBudget`, `thinking`, `toolStreaming`.
-- Google: `audioTimestamp`, `cachedContent`, `imageConfig`, `labels`, `mediaResolution`, `responseModalities`, `retrievalConfig`, `safetySettings`, `serviceTier`, `thinkingConfig`.
-- Groq: `parallelToolCalls`, `reasoningEffort`, `reasoningFormat`, `serviceTier`, `user`.
-- Mistral: `documentImageLimit`, `documentPageLimit`, `parallelToolCalls`, `reasoningEffort`, `safePrompt`.
-- xAI: `include`, `logprobs`, `previousResponseId`, `reasoningEffort`, `reasoningSummary`, `store`, `topLogprobs`.
-- Together: provider-owned keys pass through except reserved `custom_id`, `customId`, `input`, `messages`, `model`, `prompt`, and `stream`.
+```python
+from batchwork import BatchRequest
 
-Azure OpenAI reuses the OpenAI serializer: its `provider_options` are keyed under `openai` and accept the OpenAI text option keys above.
+request = BatchRequest(
+    prompt="What is the capital of Japan?",
+    provider_options={"groq": {"includeReasoning": False}},
+)
+```
 
-Treat these options as trusted configuration, not end-user input. Provider APIs remain authoritative for model-specific and evolving constraints; Batchwork validates only constraints it can decide locally before upload.
+Batchwork reads only the selected provider’s options. Non-null request values override defaults one key at a time. A nested object replaces the whole default object. Use the spelling on the provider page, including capitalization. If a built-in setting and a provider option control the same field, supply just one.
 
-This matrix describes generated output. Text requests can accept additional media inputs.
+Most providers reject unknown text options before upload. [Together AI](/docs/providers/together) forwards extra keys except for reserved fields, so only use options you trust. Your provider still checks what the selected model supports.
 
 ## Text-request input media
 
 | Provider | Images | PDFs/files | Audio | Direct provider URLs |
 | --- | --- | --- | --- | --- |
-| OpenAI | Yes | Responses PDFs/files | Supported forms | Images; PDFs for Responses |
-| Azure OpenAI | Yes | Responses PDFs/files | Supported forms | Images; PDFs for Responses |
+| OpenAI | Yes | Responses PDFs/files | Supported forms | Images and Responses PDFs |
+| Azure OpenAI | Yes | Responses PDFs/files | Supported forms | Images and Responses PDFs |
 | Anthropic | Yes | PDFs/documents | No | Images and PDFs |
 | Google | Yes | Inline/provider files | Supported inline forms | Constrained Files and YouTube URLs |
 | Groq | Yes | No | No | Images |
@@ -53,7 +54,7 @@ This matrix describes generated output. Text requests can accept additional medi
 | Together AI | Yes | Inline PDF/text | Inline WAV/MP3 | Generally downloaded and inlined |
 | xAI | Yes | File URLs/provider IDs | No | Images and supported file URLs |
 
-Provider/model support applies. See [Text and messages](/docs/modalities/text) and [Security](/docs/guides/security#provider-direct-urls).
+Media support varies by model. See [Text and messages](/docs/modalities/text) and [Security](/docs/guides/security#provider-direct-urls).
 
 ## Submission and results
 
@@ -62,7 +63,7 @@ Provider/model support applies. See [Text and messages](/docs/modalities/text) a
 | OpenAI | JSONL file upload | Output and error JSONL files |
 | Azure OpenAI | JSONL file upload | Output and error JSONL files |
 | Anthropic | Inline Message Batch | Same-origin JSONL result URL |
-| Google | Inline long-running operation | Inline operation response only |
+| Google | Inline long-running operation | Inline responses or streamed JSONL files |
 | Groq | JSONL file upload | Output and error JSONL files |
 | Mistral | JSONL file upload | Output and error JSONL files |
 | Together AI | Upload initiation, presigned PUT, preprocessing | Output and error JSONL files |
@@ -70,17 +71,17 @@ Provider/model support applies. See [Text and messages](/docs/modalities/text) a
 
 ## Batch-level metadata
 
-The `metadata=` submission argument is not supported uniformly. Unsupported providers reject it locally before upload or batch creation.
+Check this table before passing `metadata=` or `--batch-metadata`. For providers in the right column, Batchwork stops before uploading anything.
 
 | Forwarded                                        | Rejected               |
 | ------------------------------------------------ | ---------------------- |
 | OpenAI, Azure OpenAI, Groq, Mistral, Together AI | Anthropic, Google, xAI |
 
-Request-level provider metadata may still be available through `provider_options`. Google uses provider request metadata internally to preserve `custom_id` correlation.
+Some models also accept per-request metadata through `provider_options`. Google uses request metadata to match each result to its `custom_id`.
 
 ## Webhooks
 
-OpenAI is the only provider with a native inbound batch-webhook helper. Every provider can use Batchwork-managed polling and signed outbound completion delivery through `BatchPoller`.
+For OpenAI, you can receive native batch webhooks. With any provider, `BatchPoller` can check for completion and send a signed notification to your application.
 
 ## Credentials
 

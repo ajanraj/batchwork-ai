@@ -3,11 +3,11 @@ title: Stores
 description: "Persist batches watched by BatchPoller with MemoryBatchStore, RedisBatchStore, or a custom BatchStore implementation."
 ---
 
-`BatchPoller` depends on the async `BatchStore` protocol: `get(batch_id)`, `set(record)`, `delete(batch_id)`, and `list(delivered=None)`. Custom stores can implement that protocol without inheriting a Batchwork class.
+A `BatchPoller` needs somewhere to keep the jobs it’s watching. Use memory for a single process or Redis to keep track of jobs across restarts. For your own store, implement the async `BatchStore` methods `get(batch_id)`, `set(record)`, `delete(batch_id)` and `list(delivered=None)`. You don’t need a base class.
 
 ## Memory
 
-`MemoryBatchStore` is process-local and guarded by an async lock. It is suitable for development, tests, and one-process services; restarting the process loses tracked batches.
+The in-memory store uses an async lock to protect concurrent updates in the same process. It works well for tests, local development and single-process services that can afford to lose their job list on restart.
 
 ```python
 from batchwork import BatchPoller, MemoryBatchStore
@@ -17,20 +17,20 @@ poller = BatchPoller(MemoryBatchStore())
 
 ## Upstash Redis
 
-Redis support is optional and imported only when a Redis store is created:
+Install the optional Redis dependency if you want Batchwork to create the Upstash client.
 
 ```bash
 uv add "batchwork-ai[redis]"
 ```
 
-Without the extra, creating the default Redis client raises `MissingDependencyError`. Configure Upstash's standard variables:
+Set the two Upstash variables below. If you create the default client without the Redis extra, Batchwork raises `MissingDependencyError`.
 
 ```text
 UPSTASH_REDIS_REST_URL=https://...
 UPSTASH_REDIS_REST_TOKEN=...
 ```
 
-With no injected client, `create_redis_store()` creates an async Upstash client from those variables:
+By default, `create_redis_store()` reads those variables and creates an async client.
 
 ```python
 from batchwork import BatchPoller, create_redis_store
@@ -39,9 +39,9 @@ store = create_redis_store(prefix="my-service")
 poller = BatchPoller(store)
 ```
 
-The prefix defaults to `batchwork` and must not be empty. Use a distinct prefix when applications share a database.
+The key prefix defaults to `batchwork`. Pick a distinct, nonempty prefix for each application sharing the same database.
 
-`RedisBatchStore` also accepts an injected sync or async Upstash-compatible client. In that case no client is created from the environment:
+If you already have a compatible sync or async client, pass it directly. Batchwork skips the environment lookup.
 
 ```python
 from batchwork import BatchPoller, create_redis_store
@@ -50,4 +50,4 @@ store = create_redis_store(redis=my_redis_client, prefix="my-service")
 poller = BatchPoller(store)
 ```
 
-The base `batchwork` install does not import or require `upstash-redis`.
+The base install keeps `upstash-redis` optional. A tracked record can contain a webhook signing secret, so restrict access to the store and its backups.

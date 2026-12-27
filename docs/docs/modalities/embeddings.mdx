@@ -1,9 +1,9 @@
 ---
 title: Embeddings
-description: "Generate embedding batches with OpenAI, Google Gemini, and Mistral through Batchwork's normalized embedding result types."
+description: "Turn documents or code snippets into vectors with OpenAI, Google Gemini or Mistral, then join the results to your data."
 ---
 
-Embeddings are supported through OpenAI, Google Gemini, and Mistral.
+Give each document a stable `custom_id`. You’ll use it to match the vector to the original document, even if the provider returns results out of order.
 
 ## Submit embeddings
 
@@ -11,8 +11,8 @@ Embeddings are supported through OpenAI, Google Gemini, and Mistral.
 from batchwork import BatchEmbeddingRequest, Batchwork
 
 requests = [
-    BatchEmbeddingRequest(custom_id="doc-1", value="First document"),
-    BatchEmbeddingRequest(custom_id="doc-2", value="Second document"),
+    BatchEmbeddingRequest(custom_id="doc-1", value="Unused items can be returned within 30 days."),
+    BatchEmbeddingRequest(custom_id="doc-2", value="International delivery takes five to ten business days."),
 ]
 
 async with Batchwork() as client:
@@ -28,7 +28,7 @@ async with Batchwork() as client:
     }
 ```
 
-Each request contains one `value`. Results expose the vector through `result.embedding`. Use `dimensions` on a request or `BatchEmbeddingDefaults` for providers that support a reduced width:
+Put one string in `value`. The vector comes back in `result.embedding`. To set the vector length for a whole batch, use `BatchEmbeddingDefaults`. You can override it on a single request.
 
 ```python
 from batchwork import BatchEmbeddingDefaults
@@ -43,7 +43,7 @@ job = await client.batch_embeddings(
 )
 ```
 
-Record values override defaults. OpenAI and Google support canonical `dimensions`; Mistral rejects it before submission.
+OpenAI, Google and Mistral all accept `dimensions` on compatible models. If you’re writing to a vector index, check its width first. The example above produces one 256-value vector and one 512-value vector, which won’t fit in the same fixed-width index.
 
 ## CLI
 
@@ -54,20 +54,20 @@ batchwork submit embeddings requests.jsonl \
 
 batchwork run embeddings values.txt \
   --format text \
-  --model google/gemini-embedding-001
+  --model google/gemini-embedding-2
 ```
 
-JSON and JSONL map directly to `BatchEmbeddingRequest`. CSV accepts `value`, `custom_id`, and `dimensions`; text maps each non-whitespace line to one `value`. Missing IDs are generated as `request-0`, `request-1`, and so on. Human results show vector dimensions without printing vectors; JSON and JSONL preserve the complete vectors.
+Use `BatchEmbeddingRequest` fields in JSON and JSONL. CSV accepts `value`, `custom_id` and `dimensions`. For text files, each nonblank line becomes a value. Batchwork fills in missing IDs as `request-0`, `request-1` and so on. The terminal shows the vector length. Use `--json` or `--jsonl` to get the values.
 
 ## Provider coverage
 
 | Provider | Submission | Results | Notes |
 | --- | --- | --- | --- |
-| OpenAI | JSONL file through `/v1/embeddings` | Output/error JSONL files | Supports canonical dimensions and the `user` provider option. |
-| Google | Inline `:asyncBatchEmbedContent` operation | Inline response | Supports output dimensionality, task type, and title. |
-| Mistral | JSONL file and Batch Job | Output/error JSONL files | Canonical dimensions and CLI provider options are unsupported. |
+| [OpenAI](/docs/providers/openai) | JSONL | Output and error files | `dimensions` and `user` |
+| [Google](/docs/providers/google) | Inline `:asyncBatchEmbedContent` | Inline or streamed JSONL | `dimensions`, multimodal content and model-specific controls |
+| [Mistral](/docs/providers/mistral) | JSONL | Output and error files | `dimensions` and `outputDtype` on compatible models |
 
-Anthropic, Groq, Together AI, and xAI raise `UnsupportedProviderError` before network I/O.
+Other providers raise `UnsupportedProviderError` before making a network request.
 
 ## OpenAI options
 
@@ -96,11 +96,19 @@ request = BatchEmbeddingRequest(
 )
 ```
 
-Batchwork moves these values into Google’s batch-level `embedContentConfig` where required.
+This example uses the task labels supported by `gemini-embedding-001`. Batchwork puts `taskType`, `title` and `outputDimensionality` in `embedContentConfig`. With `gemini-embedding-2`, describe the task in your text and omit `taskType`. See [Google embedding options](/docs/providers/google#embeddings) for truncation, OCR and audio controls.
+
+## Mistral code embeddings
+
+For a code search index, you can ask Codestral Embed for shorter vectors or a different numeric format. Set the width once with `--dimensions` or `outputDimension`.
+
+```bash
+batchwork submit embeddings snippets.jsonl --model mistral/codestral-embed --dimensions 256 --provider-options '{"outputDtype":"int8"}'
+```
 
 ## Correlation and failures
 
-Output order is not stable. Join vectors through `custom_id` and handle item-level errors before storing embeddings.
+Only store vectors from successful items. The functions `vector_store.put` and `record_failure` below stand in for your own database and error handling.
 
 ```python
 async for result in job.results():
@@ -110,4 +118,4 @@ async for result in job.results():
         await record_failure(result.custom_id, result.error)
 ```
 
-Model IDs in examples are illustrative. Select a current batch-compatible embedding model from the provider’s documentation.
+Before switching models, check that the new one accepts batch requests and supports the dimensions you need.

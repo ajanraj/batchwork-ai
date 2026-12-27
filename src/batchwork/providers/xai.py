@@ -88,7 +88,7 @@ class XAIAdapter:
         return base_url(credentials, "https://api.x.ai/v1")
 
     def _headers(self, credentials: ProviderCredentials) -> dict[str, str]:
-        key = api_key(credentials, ["XAI_API_KEY"], "xAI")
+        key = api_key(credentials, self.id, "xAI")
         return merge_headers({"Authorization": f"Bearer {key}"}, credentials)
 
     def _snapshot(self, raw: Mapping[str, object]) -> BatchSnapshot:

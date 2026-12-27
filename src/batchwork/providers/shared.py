@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
@@ -31,6 +31,7 @@ from batchwork.types import (
     BatchImage,
     BatchLimits,
     BatchModeration,
+    BatchProvider,
     BatchResult,
     BatchStatus,
     BatchTranscriptionSegment,
@@ -38,19 +39,17 @@ from batchwork.types import (
     ProviderCredentials,
 )
 
+from ._environment import API_KEY_NAMES, api_key_variable
 
-def api_key(credentials: ProviderCredentials, env_vars: Sequence[str], label: str) -> str:
+
+def api_key(credentials: ProviderCredentials, provider: BatchProvider, label: str) -> str:
     if credentials.api_key:
         return credentials.api_key
-    for name in env_vars:
-        value = os.getenv(name)
-        if value:
-            return value
-    joined = " (or ".join(env_vars)
-    suffix = ")" if len(env_vars) > 1 else ""
-    raise BatchworkError(
-        f"batchwork: missing {label} API key. Set {joined}{suffix} or pass `api_key`."
-    )
+    value = os.getenv(api_key_variable(provider))
+    if value:
+        return value
+    names = " or ".join(API_KEY_NAMES[provider])
+    raise BatchworkError(f"batchwork: missing {label} API key. Set {names} or pass `api_key`.")
 
 
 def base_url(credentials: ProviderCredentials, default: str) -> str:
@@ -94,14 +93,24 @@ def encode_jsonl(
     items: Sequence[Mapping[str, object]],
     limits: BatchLimits | None,
     *,
+    max_line_bytes: int | None = None,
     validate_upload: Callable[[int], None] | None = None,
 ) -> bytes:
     maximum = max_upload_bytes(limits)
     payload = bytearray()
     try:
-        for item in items:
+        for number, item in enumerate(items, 1):
             remaining = maximum - len(payload)
-            encoded = encode_bounded_json(item, remaining)
+            line_limit = remaining if max_line_bytes is None else min(remaining, max_line_bytes)
+            try:
+                encoded = encode_bounded_json(item, line_limit)
+            except JsonSizeExceeded as error:
+                if line_limit < remaining:
+                    raise _LimitExceededError(
+                        f"batchwork: JSONL line {number} exceeds the {line_limit} byte limit. "
+                        "Shorten the request before submitting."
+                    ) from error
+                raise
             if len(encoded) + 1 > remaining:
                 raise JsonSizeExceeded(maximum, len(encoded) + 1)
             payload.extend(encoded)
@@ -219,7 +228,7 @@ async def stream_request(
     url: str,
     *,
     headers: Mapping[str, str] | None = None,
-) -> AsyncIterator[httpx.Response]:
+) -> AsyncGenerator[httpx.Response, None]:
     try:
         if client is None:
             async with httpx.AsyncClient() as owned:
@@ -484,23 +493,40 @@ def moderation_from_body(value: object) -> BatchModeration | None:
     return BatchModeration(flagged=flagged, categories=categories, category_scores=category_scores)
 
 
+def _token_count(value: object) -> int | None:
+    # Optional usage metadata must not invalidate an otherwise usable response.
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+
+def normalize_usage(
+    input_count: object, output_count: object, total_count: object = None
+) -> BatchUsage | None:
+    input_tokens = _token_count(input_count)
+    output_tokens = _token_count(output_count)
+    total_tokens = _token_count(total_count)
+    if input_tokens is None and output_tokens is None and total_tokens is None:
+        return None
+    if total_tokens is None and input_tokens is not None and output_tokens is not None:
+        total_tokens = input_tokens + output_tokens
+    return BatchUsage(
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        total_tokens=total_tokens,
+    )
+
+
 def usage_from_body(value: object) -> BatchUsage | None:
-    if not is_string_mapping(value) or not is_string_mapping(value.get("usage")):
+    if not is_string_mapping(value):
         return None
     usage = value.get("usage")
     if not is_string_mapping(usage):
         return None
-    input_tokens = _number(usage.get("prompt_tokens", usage.get("input_tokens")))
-    output_tokens = _number(usage.get("completion_tokens", usage.get("output_tokens")))
-    total_tokens = _number(usage.get("total_tokens"))
-    if input_tokens is None and output_tokens is None and total_tokens is None:
-        return None
-    return BatchUsage(
-        input_tokens=int(input_tokens) if input_tokens is not None else None,
-        output_tokens=int(output_tokens) if output_tokens is not None else None,
-        total_tokens=int(total_tokens)
-        if total_tokens is not None
-        else int(input_tokens or 0) + int(output_tokens or 0),
+    return normalize_usage(
+        usage.get("prompt_tokens", usage.get("input_tokens")),
+        usage.get("completion_tokens", usage.get("output_tokens")),
+        usage.get("total_tokens"),
     )
 
 

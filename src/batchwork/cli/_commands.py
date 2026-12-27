@@ -8,6 +8,7 @@ import re
 import sqlite3
 import sys
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NoReturn, TypeVar
@@ -15,9 +16,16 @@ from typing import NoReturn, TypeVar
 import click
 
 from batchwork._text_validation import _TEXT_ENDPOINTS
-from batchwork.types import BatchProvider, BatchResult, BatchSnapshot, BatchStatus
+from batchwork.providers._environment import API_KEY_NAMES
+from batchwork.types import (
+    BatchProvider,
+    BatchResult,
+    BatchSnapshot,
+    BatchStatus,
+    LiteralToolChoice,
+)
 
-from ._config import API_KEY_ENV, ConfigError, load_config, registry_path, select_profile
+from ._config import ConfigError, load_config, registry_path, select_profile
 from ._contract import (
     MODALITIES,
     ConfigProviderView,
@@ -54,7 +62,7 @@ from ._failures import (
     usage_failure,
 )
 from ._human import ProgressReporter, human_error, human_table, terminal_color
-from ._input import INPUT_FORMATS
+from ._input import INPUT_FORMATS, TOOL_CHOICES
 from ._lifecycle import (
     LifecycleFailure,
     LifecycleOptions,
@@ -341,32 +349,6 @@ def _output_mode(root: RootOptions, *, streaming: bool = False) -> OutputMode:
     return OutputMode.JSONL if streaming else OutputMode.JSON
 
 
-def _lifecycle_options(
-    job: str,
-    base_url: str | None,
-    api_key_env: str | None,
-    header: tuple[str, ...],
-    header_env: tuple[str, ...],
-    provider: str | None,
-    save: bool,
-    name: str | None,
-    modality: Modality | None,
-    operation: str,
-) -> LifecycleOptions:
-    return LifecycleOptions(
-        job,
-        base_url,
-        api_key_env,
-        header,
-        header_env,
-        provider,
-        save,
-        name,
-        modality,
-        operation,
-    )
-
-
 def _fail_lifecycle(failure: LifecycleFailure, mode: OutputMode) -> None:
     click.echo(render_lifecycle_error(failure, mode), nl=False, err=True)
     raise click.exceptions.Exit(failure.exit_code)
@@ -577,7 +559,7 @@ def _text_options(function: CommandFunction) -> CommandFunction:
         click.option("--stop", metavar="TEXT", multiple=True, help="Repeatable stop sequence."),
         click.option(
             "--tool-choice",
-            type=click.Choice(["auto", "none", "required"], case_sensitive=True),
+            type=click.Choice(TOOL_CHOICES, case_sensitive=True),
             help="Default tool-selection behavior.",
         ),
         click.option(
@@ -605,13 +587,13 @@ def _image_options(function: CommandFunction) -> CommandFunction:
         click.option(
             "--aspect-ratio",
             metavar="WIDTH:HEIGHT",
-            help="Default generated-image aspect ratio.",
+            help="Default image aspect ratio. xAI also accepts auto.",
         ),
         click.option("--seed", type=int, help="Default deterministic seed when supported."),
         click.option(
             "--size",
             metavar="WIDTHxHEIGHT",
-            help="Default generated-image dimensions.",
+            help="Default image dimensions or auto for GPT Image.",
         ),
     )
     for option in reversed(options):
@@ -629,7 +611,7 @@ def _image_edit_options(function: CommandFunction) -> CommandFunction:
         click.option(
             "--size",
             metavar="WIDTHxHEIGHT",
-            help="Default edited-image dimensions.",
+            help="Default edited image dimensions or auto for GPT Image.",
         ),
     )
     for option in reversed(options):
@@ -706,6 +688,11 @@ def _wait_options(function: CommandFunction) -> CommandFunction:
 
 def _direct_routing_options(function: CommandFunction) -> CommandFunction:
     options = (
+        click.option(
+            "--no-profile",
+            is_flag=True,
+            help="Ignore BATCHWORK_PROFILE and default_profile for a direct job reference.",
+        ),
         click.option("--base-url", metavar="URL", help="Use an explicit provider endpoint."),
         click.option(
             "--api-key-env",
@@ -929,14 +916,7 @@ def _run_submission(
             restart_after_result=materializer is None,
         )
         if mode is OutputMode.HUMAN and materializer is not None:
-            collected = LifecycleResult(
-                collected.resolved,
-                collected.snapshot,
-                human_results,
-                collected.item_failed,
-                collected.item_successes,
-                collected.item_failures,
-            )
+            collected = replace(collected, results=human_results)
         return waited, collected
 
     try:
@@ -987,11 +967,13 @@ def _run_submission(
             spool.close()
     elif mode is OutputMode.HUMAN:
         color = terminal_color(root, mode, sys.stdout)
+        # Some providers first report final usage on the refresh before downloading results.
+        summary = collected if collected.batch_usage is not None else waited
         click.echo(
             render_snapshot(
-                waited,
+                summary,
                 mode,
-                title=f"Job {waited.snapshot.status.value}",
+                title=f"Job {summary.snapshot.status.value}",
                 color=color,
             ),
             nl=False,
@@ -1002,6 +984,7 @@ def _run_submission(
                 collected,
                 mode,
                 materialization=materializer.summary() if materializer is not None else None,
+                show_usage=summary.batch_usage is None,
                 color=color,
             ),
             nl=False,
@@ -1049,7 +1032,7 @@ def submit_text(
     frequency_penalty: float | None,
     presence_penalty: float | None,
     stop: tuple[str, ...],
-    tool_choice: str | None,
+    tool_choice: LiteralToolChoice | None,
     endpoint: str | None,
 ) -> None:
     """Submit text or message requests from SOURCE.
@@ -1223,7 +1206,7 @@ def run_text(
     frequency_penalty: float | None,
     presence_penalty: float | None,
     stop: tuple[str, ...],
-    tool_choice: str | None,
+    tool_choice: LiteralToolChoice | None,
     endpoint: str | None,
     timeout: str | None,
     poll_interval: float | None,
@@ -1865,6 +1848,7 @@ def submit_videos(
 def status(
     root: RootOptions,
     job: str,
+    no_profile: bool,
     base_url: str | None,
     api_key_env: str | None,
     header: tuple[str, ...],
@@ -1876,7 +1860,7 @@ def status(
 ) -> None:
     """Refresh and show one current snapshot for JOB."""
     mode = _output_mode(root)
-    options = _lifecycle_options(
+    options = LifecycleOptions(
         job,
         base_url,
         api_key_env,
@@ -1887,6 +1871,7 @@ def status(
         name,
         modality,
         "status",
+        no_profile=no_profile,
     )
     try:
         result = asyncio.run(status_job(root, options))
@@ -1909,6 +1894,7 @@ def status(
 def wait(
     root: RootOptions,
     job: str,
+    no_profile: bool,
     base_url: str | None,
     api_key_env: str | None,
     header: tuple[str, ...],
@@ -1926,7 +1912,7 @@ def wait(
     copyable recovery command.
     """
     mode = _output_mode(root)
-    options = _lifecycle_options(
+    options = LifecycleOptions(
         job,
         base_url,
         api_key_env,
@@ -1937,6 +1923,7 @@ def wait(
         name,
         modality,
         "wait",
+        no_profile=no_profile,
     )
     progress = ProgressReporter(root, mode)
     try:
@@ -1980,6 +1967,7 @@ def wait(
 def results(
     root: RootOptions,
     job: str,
+    no_profile: bool,
     output_dir: Path | None,
     base_url: str | None,
     api_key_env: str | None,
@@ -1992,7 +1980,7 @@ def results(
 ) -> None:
     """Retrieve available terminal results for JOB once, without waiting."""
     mode = _output_mode(root, streaming=True)
-    options = _lifecycle_options(
+    options = LifecycleOptions(
         job,
         base_url,
         api_key_env,
@@ -2003,6 +1991,7 @@ def results(
         name,
         modality,
         "results",
+        no_profile=no_profile,
     )
     if output_dir is not None:
         if (":" in job or provider is not None) and modality != "images":
@@ -2139,14 +2128,7 @@ def results(
             spool.close()
     elif mode is not OutputMode.JSONL:
         if materializer is not None:
-            result = LifecycleResult(
-                result.resolved,
-                result.snapshot,
-                human_results,
-                result.item_failed,
-                result.item_successes,
-                result.item_failures,
-            )
+            result = replace(result, results=human_results)
         color = terminal_color(root, mode, sys.stdout)
         click.echo(
             render_results(
@@ -2174,6 +2156,7 @@ def results(
 def cancel(
     root: RootOptions,
     job: str,
+    no_profile: bool,
     base_url: str | None,
     api_key_env: str | None,
     header: tuple[str, ...],
@@ -2185,7 +2168,7 @@ def cancel(
 ) -> None:
     """Request cancellation once, unless JOB is already terminal."""
     mode = _output_mode(root)
-    options = _lifecycle_options(
+    options = LifecycleOptions(
         job,
         base_url,
         api_key_env,
@@ -2196,6 +2179,7 @@ def cancel(
         name,
         modality,
         "cancel",
+        no_profile=no_profile,
     )
     try:
         result = asyncio.run(cancel_job(root, options))
@@ -2429,7 +2413,7 @@ def config_show(root: RootOptions) -> None:
         if profile is None
         else {
             provider.value: ConfigProviderView(
-                api_key_env=settings.api_key_env or API_KEY_ENV[provider],
+                api_key_env=settings.api_key_env or API_KEY_NAMES[provider][0],
                 base_url=settings.base_url,
                 headers=settings.headers,
                 header_env=settings.header_env,

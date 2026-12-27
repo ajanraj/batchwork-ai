@@ -4,6 +4,35 @@ All notable changes to `batchwork-ai` are documented here. The format follows [K
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-27
+
+Check token usage in the terminal, review saved jobs offline and use newer model options across all eight providers. Batchwork still supports Python 3.11 and later. JSON and JSONL output keep schema version 1.
+
+### CLI and local jobs
+
+- `status` and `wait` show the provider’s token counts. `results` adds up usage across successful requests and marks incomplete counts as partial. `run` prints one summary and prefers the provider’s total, even if it arrives during result collection. [#36](https://github.com/ajanraj/batchwork-ai/issues/36)
+- `batchwork --human list` shows saved counts without contacting the provider. A complete result download can fill in missing usage in any output mode. An invalid token count no longer hides an otherwise successful result.
+- The CLI backs up registry versions 1 through 3 before upgrading to version 4. Existing jobs keep their IDs and aliases. Run `status` or `results` to populate usage for an older job.
+- Two CLI processes can now open a new registry at the same time without mistaking a concurrent setup for an unversioned database.
+- Direct recovery commands keep your connection overrides and use `--no-profile` to avoid picking up credentials from a different default profile.
+- Interrupting `wait` while the CLI connects or reads a response stops local polling and prints the command to resume it. The remote job keeps running.
+
+### Provider changes
+
+- **OpenAI** supports GPT-6 reasoning controls and custom dimensions for GPT Image 2 generation and edits. Batchwork checks incompatible settings before upload.
+- **Azure OpenAI** accepts Responses batches from the CLI and reads OpenAI options under `openai`. New jobs remember the resource used at submission. For jobs saved with `AZURE_RESOURCE_NAME` in 0.3.0, keep that variable set to the original resource. An authorization header skips automatic key lookup. Gateways that require both headers can still use an explicitly selected API key.
+- **Anthropic** accepts a JSON schema through `outputFormat`. Recognized Claude 5 models use the updated output limits and omit unsupported sampling controls.
+- **Google Gemini** can stream results from a file as well as read inline responses. Batchwork checks the 20 MiB inline limit and supports new embedding settings and image sizes.
+- **Groq** accepts `includeReasoning`. Choose it or `reasoningFormat` for a given request.
+- **Mistral** accepts embedding dimensions and output data types on compatible models.
+- **Together AI** checks the 10 MB line limit and 100 MB upload limit locally, before sending any requests.
+- **xAI** supports Chat Completions alongside the default Responses endpoint, accepts stored file IDs for image edits and video inputs, and recognizes `GROK_API_KEY` when `XAI_API_KEY` is absent.
+
+### Documentation and tooling
+
+- Reworked the [guides and API reference](https://batchwork.ajanraj.com/docs), including examples for all eight workloads, resuming jobs, handling webhook retries and interpreting usage.
+- Updated the Python, demo and documentation dependencies, moved the site to Blume 2 and added Python 3.15 to CI alongside 3.11 and 3.14.
+
 ## [0.3.0] - 2026-09-20
 
 This release adds five new batch modalities — image editing, moderation, audio transcription, audio translation, and video generation — plus Azure OpenAI Batch support for text deployments.
@@ -97,6 +126,8 @@ First release published to PyPI as `batchwork-ai`.
 
 Initial tagged version; superseded by 0.1.1 for the PyPI name change.
 
+[Unreleased]: https://github.com/ajanraj/batchwork-ai/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/ajanraj/batchwork-ai/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/ajanraj/batchwork-ai/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/ajanraj/batchwork-ai/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/ajanraj/batchwork-ai/compare/v0.2.1...v0.2.2

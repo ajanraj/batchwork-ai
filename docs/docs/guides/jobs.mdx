@@ -1,9 +1,9 @@
 ---
 title: Jobs
-description: "Submit, poll, wait, cancel, and resume provider-native batch jobs through Batchwork's typed async job lifecycle."
+description: "Save a provider job ID, check the batch status, set a timeout and continue from another process without resubmitting your requests."
 ---
 
-A submission returns a `BatchJob` as soon as the provider accepts the batch. Provider processing continues asynchronously and may take minutes or, depending on the provider and workload, up to 24 hours.
+Once the provider accepts your batch, you get a `BatchJob`. Save `job.provider` and `job.id` before you wait. The provider keeps working if your process exits, and you can use those two values to pick up where you left off.
 
 ## Submit a job
 
@@ -12,32 +12,29 @@ from batchwork import BatchRequest, Batchwork
 
 async with Batchwork() as client:
     job = await client.batch(
-        model="openai/gpt-5.6-sol",
+        model="openai/gpt-6-luna",
         requests=[
-            BatchRequest(custom_id="document-1", prompt="Summarize this document."),
-            BatchRequest(custom_id="document-2", prompt="Extract three keywords."),
+            BatchRequest(custom_id="document-1", prompt="Summarize in five words. Fog delayed the ferry by an hour."),
+            BatchRequest(custom_id="document-2", prompt="Extract three keywords. Heavy rain flooded the city centre."),
         ],
     )
 
     print(job.id, job.provider, job.status)
 ```
 
-`batch()`, `batch_embeddings()`, and `batch_images()` all return `BatchJob`. Unsupported provider/modality combinations fail before a network request.
+Every submission method returns a `BatchJob`, from `batch()` to `batch_videos()`. If a provider doesn’t support the task, Batchwork stops before contacting it. Keep the client open while running the examples below.
 
 ## Snapshot properties
 
-A job exposes the last known provider snapshot:
+Read `job.status` and `job.request_counts` to see the last known state without making a network call. For timestamps and the original provider response, use `job.snapshot`.
 
-- `id`
-- `provider`
-- `status`
-- `request_counts`
-- `created_at`
-- `completed_at`
-- `expires_at`
-- `raw`
+```python
+snapshot = job.snapshot
+print(snapshot.id, snapshot.provider, snapshot.status)
+print(snapshot.created_at, snapshot.completed_at, snapshot.expires_at)
+```
 
-These properties are cached. Read them after submission or after an operation such as `poll()`, `wait()`, or `cancel()` refreshes the snapshot.
+Providers can omit timestamps. The `raw` field contains the original provider data. Calls to `poll()`, `wait()` and `cancel()` refresh the cached snapshot.
 
 ## Poll once
 
@@ -46,7 +43,7 @@ snapshot = await job.poll()
 print(snapshot.status, snapshot.request_counts)
 ```
 
-`poll()` performs one provider retrieval and returns the fresh `BatchSnapshot`.
+Each call makes one status request and returns a new `BatchSnapshot`.
 
 ## Wait for a terminal state
 
@@ -57,13 +54,15 @@ snapshot = await job.wait(
 )
 ```
 
-`wait()` is awaitable. `poll_interval` defaults to 15 seconds and must be a positive finite number. `timeout`, when provided, must be finite and non-negative. Invalid values raise `ValueError`; an elapsed timeout raises `BatchTimeoutError` without canceling the provider batch.
+The example checks every 15 seconds and stops waiting after one hour. Some jobs can take up to 24 hours. If `wait()` raises `BatchTimeoutError`, the remote batch keeps running. Wait again or resume in another process.
 
-Transient status-read failures are retried up to three attempts with bounded jittered backoff. Provider `Retry-After` guidance is honored up to 60 seconds without extending the local timeout. `poll()` remains a single provider request.
+The default `poll_interval` is 15 seconds. Use a finite positive interval and a finite, non-negative `timeout`. Invalid values raise `ValueError`. Omit `timeout` to wait without a deadline.
 
-Unknown, missing, or malformed OpenAI-compatible and Mistral lifecycle statuses fail as non-retryable provider protocol errors. Batchwork does not invent a normalized state: the cached snapshot and local registry remain unchanged, and the remote job is not modified. Check provider compatibility or upgrade Batchwork before retrying manually.
+During `wait()`, Batchwork makes up to three attempts per status check if a read fails temporarily. It spaces retries apart and respects `Retry-After` for up to 60 seconds, within your timeout. A single `poll()` doesn’t retry.
 
-Use `on_poll` to observe each refreshed snapshot:
+If Mistral or an OpenAI-compatible provider returns a missing or unrecognized status, Batchwork reports a protocol error. The previous snapshot, local registry and remote job stay unchanged. Check the provider’s status format and your Batchwork version before retrying.
+
+To report progress after each check, pass a callback as `on_poll`.
 
 ```python
 async def report(snapshot):
@@ -72,7 +71,7 @@ async def report(snapshot):
 await job.wait(on_poll=report)
 ```
 
-For scripts and workers, waiting in-process can be convenient. For services, use the [poller and webhook layer](/docs/guides/server) instead of holding an HTTP request open.
+A script can wait in the same process. If you’re handling an HTTP request, [track the job in a worker](/docs/guides/server) so the request can return.
 
 ## Cancel
 
@@ -80,11 +79,11 @@ For scripts and workers, waiting in-process can be convenient. For services, use
 snapshot = await job.cancel()
 ```
 
-Cancellation is provider best-effort. `cancel()` sends the provider cancellation request and then retrieves a fresh snapshot. A provider may report an intermediate cancelling state before cancellation becomes terminal.
+Batchwork asks the provider to cancel the job and fetches its status once. The provider may still report that cancellation is in progress. Poll again to confirm the final state.
 
 ## Resume in another process
 
-Persist the provider batch identity, not the original request payload:
+Use the provider and ID you saved at submission. You won’t need the original inputs.
 
 ```python
 from batchwork import BatchProvider, BatchRef, Batchwork
@@ -97,14 +96,14 @@ async with Batchwork() as client:
     results = await job.collect()
 ```
 
-The new process still needs credentials for the referenced provider. Credential precedence is identical for new and resumed jobs; see [Configuration](/docs/configuration#credential-precedence).
+The new process still needs access to the same provider account. See [credential precedence](/docs/configuration#credential-precedence).
 
 ## Request identities
 
-`custom_id` correlates each input with its result because provider output order is not stable. When omitted, Batchwork assigns `request-{index}`. Duplicate IDs fail locally before submission.
+Give each item a unique `custom_id` so you can match the results even if they arrive out of order. Batchwork fills in missing IDs as `request-0`, `request-1` and so on. Duplicate IDs fail before submission.
 
 ## Client ownership
 
-Jobs use the HTTP client owned by their `Batchwork` instance. Consume the job while that client remains open. An HTTPX client explicitly supplied to `Batchwork` remains caller-owned and is not closed by Batchwork.
+A job uses the HTTP client attached to its `Batchwork` instance. Finish reading results before leaving the `async with` block. If you supplied your own HTTPX client, you’re responsible for closing it.
 
-Next: [Results](/docs/guides/results), [Examples](/docs/examples), and [Polling and webhooks](/docs/guides/server).
+See [Results](/docs/guides/results), [Examples](/docs/examples) and [Polling and webhooks](/docs/guides/server).

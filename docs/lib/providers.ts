@@ -1,103 +1,66 @@
-export interface ProviderSummary {
-  apiKey: string;
+interface ProviderSummary {
   icon: string;
   inputs: string[];
-  metadata: "Forwarded" | "Ignored";
   name: string;
-  outputs: {
-    embeddings: boolean;
-    images: boolean;
-    text: boolean;
-  };
-  results: string;
+  outputs: string[];
   route: string;
-  slug: string;
-  submission: string;
 }
 
 export const providers: ProviderSummary[] = [
   {
-    apiKey: "OPENAI_API_KEY",
     icon: "/logos/openai.svg",
-    inputs: ["Images", "PDFs with Responses"],
-    metadata: "Forwarded",
+    inputs: ["Images", "PDFs with Responses", "Audio"],
     name: "OpenAI",
-    outputs: { embeddings: true, images: true, text: true },
-    results: "Output and error JSONL files",
+    outputs: ["Text", "Embeddings", "Image generation", "Image edits", "Moderation"],
     route: "/docs/providers/openai",
-    slug: "openai",
-    submission: "JSONL file upload",
   },
   {
-    apiKey: "ANTHROPIC_API_KEY",
+    icon: "/logos/azure.svg",
+    inputs: ["Images", "PDFs with Responses", "Audio"],
+    name: "Azure OpenAI",
+    outputs: ["Text"],
+    route: "/docs/providers/azure",
+  },
+  {
     icon: "/logos/anthropic.svg",
     inputs: ["Images", "PDFs"],
-    metadata: "Ignored",
     name: "Anthropic",
-    outputs: { embeddings: false, images: false, text: true },
-    results: "Same-origin JSONL result URL",
+    outputs: ["Text"],
     route: "/docs/providers/anthropic",
-    slug: "anthropic",
-    submission: "Inline Message Batch",
   },
   {
-    apiKey: "GOOGLE_GENERATIVE_AI_API_KEY",
     icon: "/logos/gemini.svg",
-    inputs: ["Images", "Files URLs", "YouTube URLs"],
-    metadata: "Ignored",
+    inputs: ["Images", "Audio", "Files API URLs", "YouTube URLs"],
     name: "Google Gemini",
-    outputs: { embeddings: true, images: true, text: true },
-    results: "Inline operation response",
+    outputs: ["Text", "Embeddings", "Image generation"],
     route: "/docs/providers/google",
-    slug: "google",
-    submission: "Inline long-running operation",
   },
   {
-    apiKey: "GROQ_API_KEY",
     icon: "/logos/groq.svg",
     inputs: ["Images"],
-    metadata: "Forwarded",
     name: "Groq",
-    outputs: { embeddings: false, images: false, text: true },
-    results: "Output and error JSONL files",
+    outputs: ["Text", "Transcription", "Translation"],
     route: "/docs/providers/groq",
-    slug: "groq",
-    submission: "JSONL file upload",
   },
   {
-    apiKey: "MISTRAL_API_KEY",
     icon: "/logos/mistral.svg",
     inputs: ["Images", "PDFs"],
-    metadata: "Forwarded",
     name: "Mistral",
-    outputs: { embeddings: true, images: false, text: true },
-    results: "Output and error JSONL files",
+    outputs: ["Text", "Embeddings", "Moderation", "Transcription"],
     route: "/docs/providers/mistral",
-    slug: "mistral",
-    submission: "JSONL file upload",
   },
   {
-    apiKey: "TOGETHER_API_KEY",
     icon: "/logos/together.svg",
     inputs: ["Images", "PDFs", "Text files", "Audio"],
-    metadata: "Forwarded",
     name: "Together AI",
-    outputs: { embeddings: false, images: false, text: true },
-    results: "Output and error JSONL files",
+    outputs: ["Text", "Transcription", "Translation"],
     route: "/docs/providers/together",
-    slug: "together",
-    submission: "Presigned JSONL upload",
   },
   {
-    apiKey: "XAI_API_KEY",
     icon: "/logos/xai.svg",
-    inputs: ["Images", "Text files", "PDFs"],
-    metadata: "Ignored",
+    inputs: ["Images", "File URLs", "Provider file IDs"],
     name: "xAI",
-    outputs: { embeddings: false, images: true, text: true },
-    results: "Paginated results endpoint",
+    outputs: ["Text", "Image generation", "Image edits", "Video"],
     route: "/docs/providers/xai",
-    slug: "xai",
-    submission: "JSONL file upload",
   },
 ];

@@ -3,7 +3,7 @@ title: Text
 description: "Submit prompts, message history, tools, structured content, and media for text batches across all eight supported providers."
 ---
 
-All eight providers support text-output batches through `Batchwork.batch()`.
+Call `Batchwork.batch()` to get text back from any of the eight providers. Use `prompt` for a single question or `messages` for a conversation.
 
 ## Prompt requests
 
@@ -11,12 +11,12 @@ All eight providers support text-output batches through `Batchwork.batch()`.
 from batchwork import BatchRequest, Batchwork
 
 requests = [
-    BatchRequest(custom_id="summary-1", prompt="Summarize the first document."),
-    BatchRequest(custom_id="summary-2", prompt="Summarize the second document."),
+    BatchRequest(custom_id="summary-1", prompt="Summarize in five words. Our shop is closed on Sunday."),
+    BatchRequest(custom_id="summary-2", prompt="Summarize in five words. Orders ship within two working days."),
 ]
 
 async with Batchwork() as client:
-    job = await client.batch(model="openai/gpt-5.6-sol", requests=requests)
+    job = await client.batch(model="openai/gpt-6-luna", requests=requests)
 ```
 
 A request must contain exactly one of `prompt` or non-empty `messages`.
@@ -58,68 +58,63 @@ request = BatchRequest(
 )
 ```
 
-Message history supports system, user, assistant, and tool messages plus provider-specific content parts. Provider and model support still applies; unsupported content fails during local serialization.
+Replace the chart URL with one the provider can reach. A conversation can contain system, user, assistant and tool messages. The provider and model determine which content parts you can attach. Batchwork rejects unsupported content while preparing the request.
 
 ## Model kinds
 
-String models use `provider/model`. OpenAI strings default to Chat Completions, xAI strings default to Responses, and other providers use their native chat/message shape.
+Use `provider/model` for the default endpoint. OpenAI and Azure OpenAI default to Chat Completions. xAI defaults to Responses. Other providers use their own chat or message APIs.
 
-Use `ModelSpec` when selecting an OpenAI endpoint explicitly:
+To select an endpoint in Python, pass a `ModelSpec` to `client.batch()`.
 
 ```python
 from batchwork import BatchProvider, ModelKind, ModelSpec
 
 model = ModelSpec(
     provider=BatchProvider.OPENAI,
-    model_id="gpt-5.6-sol",
+    model_id="gpt-6.3-astra",
     kind=ModelKind.RESPONSES,
 )
 ```
 
-`ModelKind` is not a portable promise that every provider implements Chat, Responses, and Completion endpoints.
+On xAI, set `kind=ModelKind.CHAT` for Chat Completions. From the CLI, use `--endpoint responses` or `--endpoint chat-completions` where your [provider](/docs/providers) supports that endpoint.
 
-## Generic settings are translated
+## How providers handle settings
 
-Batchwork accepts shared request settings, then adapts them to each provider. A field may be renamed, nested, constrained, or omitted when the selected provider/model does not support it.
+- OpenAI reasoning models use `max_completion_tokens` on Chat Completions. Remove incompatible sampling settings before submitting.
+- Anthropic can add a thinking budget to your output limit. If you enable thinking, omit sampling settings.
+- Mistral sends `seed` as `random_seed`. Batchwork rejects frequency and presence penalties for Mistral.
+- Google groups generation settings under `generationConfig`.
 
-Examples:
-
-- OpenAI reasoning models may rename token limits and remove sampling or penalty fields.
-- Anthropic thinking can increase the token budget and remove sampling fields.
-- Mistral rewrites `seed` to `random_seed` and ignores frequency/presence penalties.
-- Google nests generation settings under `generationConfig`.
-- Every adapter removes top-level `stream`; provider batch APIs do not perform token streaming.
-
-Use the relevant [provider page](/docs/providers) before relying on a generic setting.
+Batchwork removes top-level `stream` from every request. You can read finished items one at a time, but you won’t see tokens arrive as a model generates them.
 
 ## Provider options
 
-Provider-specific values use SDK-style camelCase keys under the provider name:
+Put the options under the provider’s name and use the key spelling from its [provider page](/docs/providers). Azure OpenAI reads the `openai` options.
 
 ```python
 request = BatchRequest(
     custom_id="reasoning-1",
-    prompt="Solve the problem and explain the answer.",
+    prompt="Which is larger, 7/11 or 11/17? Explain your answer.",
     provider_options={
         "openai": {"reasoningEffort": "high"},
     },
 )
 ```
 
-Options are provider- and endpoint-specific. Together AI additionally forwards unrecognized Together option keys to the wire request; treat them as trusted provider configuration.
+Together forwards additional option keys to its API. Only pass values from a source you trust.
 
-## Input media versus output modality
+## Attachments in text requests
 
-An image accepted by a text model is an **input**. It does not imply that the provider supports generated image **output** through `batch_images()`.
+An image in a text request lets you ask questions about it. To generate a new image, see [Image generation](/docs/modalities/images).
 
-| Provider    | Common text-request inputs beyond text                         |
-| ----------- | -------------------------------------------------------------- |
-| OpenAI      | Images; PDFs for Responses; supported audio/file forms         |
-| Anthropic   | Images and PDFs/documents                                      |
-| Google      | Images and inline media; constrained Files/YouTube direct URLs |
-| Groq        | Images                                                         |
-| Mistral     | Images and PDFs                                                |
-| Together AI | Images plus inline PDF, text-file, and WAV/MP3 data            |
-| xAI         | Images and file URLs/provider file references                  |
+| Provider | Common text-request inputs beyond text |
+| --- | --- |
+| OpenAI and Azure OpenAI | Images, PDFs on Responses, and supported audio and file inputs |
+| Anthropic | Images and PDFs/documents |
+| Google | Images, inline media, and supported Files and YouTube URLs |
+| Groq | Images |
+| Mistral | Images and PDFs |
+| Together AI | Images plus inline PDF, text-file, and WAV/MP3 data |
+| xAI | Images and file URLs/provider file references |
 
 See [Security](/docs/guides/security#provider-direct-urls) for the difference between URLs Batchwork downloads and URLs passed directly to a provider.

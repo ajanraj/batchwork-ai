@@ -30,6 +30,10 @@ Use stable `error.code`, not prose, to choose recovery. Check `error.recovery.co
 presenting or executing it. It must preserve the exact record ID or direct provider reference,
 route fingerprint, profile/credential-variable route, and output destination.
 
+Keep `--no-profile` in a direct recovery command. It prevents another profile from adding
+credentials to the request. Check whether the original route used any literal headers.
+Recovery commands omit their values, so restore them only from the authorized settings.
+
 Never automatically repeat any failed invocation. `retryable: true` means a later invocation
 may be safe after a condition changes or the user directs it; it is not authorization for
 automatic retry.

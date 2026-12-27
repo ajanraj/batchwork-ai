@@ -1,24 +1,24 @@
 # OpenAI Build Week — judge demo
 
-This folder is a self-contained demo project for the **Batchwork** submission to [OpenAI Build Week](https://openai.devpost.com/) (track: **Developer Tools**). It installs the published [`batchwork-ai`](https://pypi.org/project/batchwork-ai/) package from PyPI, so you can test the project here without touching or building the main repository. It exists only for the hackathon and will be removed afterwards.
+This is the **Developer Tools** demo we submitted to [OpenAI Build Week](https://openai.devpost.com/). It installs [Batchwork from PyPI](https://pypi.org/project/batchwork-ai/), so you can try it without building the main project.
 
-Batchwork is a unified async batch API for OpenAI, Anthropic, Google Gemini, Groq, Mistral, Together AI, and xAI — one typed Python interface and one CLI for provider-native batch jobs, which providers price up to 50% below synchronous calls. Full docs: [batchwork.ajanraj.com](https://batchwork.ajanraj.com).
+Both demos send four prompts to OpenAI. The same Python API and CLI work with Azure OpenAI, Anthropic, Google Gemini, Groq, Mistral, Together AI and xAI. See the [provider guide](https://batchwork.ajanraj.com/docs/providers) for the workloads each supports.
 
 ## Setup
 
-Requirements: Python 3.11+ and [uv](https://docs.astral.sh/uv/) on macOS, Linux, or Windows.
+You’ll need Python 3.11 or later and [uv](https://docs.astral.sh/uv/) on macOS, Linux or Windows.
 
 ```bash
 cd hackathon
-uv sync
-cp .env.example .env   # then paste your OPENAI_API_KEY
+uv sync --upgrade-package batchwork-ai
+cp -n .env.example .env
 ```
 
-Both demos default to OpenAI with `gpt-5.4-nano`; total token cost is a fraction of a cent. Batch processing is asynchronous on the provider side — it usually completes within a few minutes, but providers allow up to 24 hours. Interrupting a demo never cancels the remote job.
+Set `OPENAI_API_KEY` in `.env`. Both demos submit real, billable requests to `gpt-5.4-nano`. The job may finish in minutes, but OpenAI allows up to 24 hours. Stopping the demo leaves the remote job running.
 
-## Demo 1: the CLI
+## Run the CLI demo
 
-Submit four prompts as one batch, then check on it:
+Submit the prompts once. Use the name `demo` to check the job later and fetch the results when it finishes.
 
 ```bash
 uv run --env-file .env batchwork submit text prompts.txt \
@@ -27,36 +27,35 @@ uv run --env-file .env batchwork status demo
 uv run --env-file .env batchwork results demo
 ```
 
-Or do all three in one blocking command:
+You can also submit, wait and print the results with one command. Running it after the example above creates a second batch.
 
 ```bash
 uv run --env-file .env batchwork run text prompts.txt --model openai/gpt-5.4-nano
 ```
 
-The CLI is agent-friendly by design: pipe-aware output (human when interactive, JSON/JSONL when redirected), a versioned machine schema, a local job registry with aliases, and a documented exit-code catalog. Try `uv run batchwork --help`.
+The CLI shows a summary in a terminal. Redirect output to get JSON or JSONL. Use `uv run batchwork list` to find saved jobs and `uv run batchwork --help` to explore the commands.
 
 ### Or install the CLI globally
 
-The same CLI works as a standalone tool, no project or Python code required:
+To use Batchwork outside this project, install the tool and set `OPENAI_API_KEY` in your shell.
 
 ```bash
 uv tool install batchwork-ai
-export OPENAI_API_KEY="sk-..."
 
 batchwork run text prompts.txt --model openai/gpt-5.4-nano
 ```
 
-`run` submits, waits, and prints results in one blocking command; local interruption never cancels the remote job, and `batchwork list` finds it again.
+If you interrupt `run`, use `batchwork list` to find the job and `batchwork results JOB` to fetch its output.
 
-## Demo 2: the Python package
+## Run the Python demo
 
 ```bash
 uv run --env-file .env python demo_package.py
 ```
 
-Submits the same kind of tiny batch through the typed async API, streams status while polling, and prints normalized results correlated by `custom_id`.
+The script prints the job’s status as it polls, then matches each answer to its prompt by `custom_id`.
 
-For a larger real-world example — a 300-request spam-classification evaluation on public data for about $0.007 — see the [classification guide](https://batchwork.ajanraj.com/docs/guides/classification).
+The [classification guide](https://batchwork.ajanraj.com/docs/guides/classification) shows a larger run. Classifying 300 public YouTube comments cost about $0.007 in July 2026.
 
 ## How Codex and GPT-5.6 built this project
 

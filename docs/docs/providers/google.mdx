@@ -1,9 +1,9 @@
 ---
 title: Google Gemini
-description: "Google Gemini inline batch operations in Batchwork for text, embeddings, and generated images with normalized results."
+description: "Run Gemini text, embedding and image batches. Keep inline submissions under 20 MiB and read inline or file results."
 ---
 
-Google Gemini uses inline long-running operations. Text and image requests use `:batchGenerateContent`; embeddings use `:asyncBatchEmbedContent`. Batchwork polls the operation and reads inline results.
+You can submit up to 20 MiB of requests directly to Gemini. Batchwork returns an operation ID such as `batches/123`. Keep the whole ID, including the `batches/` prefix, to resume the job later.
 
 ## At a glance
 
@@ -12,7 +12,7 @@ Google Gemini uses inline long-running operations. Text and image requests use `
 | Output modalities | Text, embeddings, image generation |
 | Text inputs | Messages, tools, inline media, Gemini Files URLs, supported YouTube URLs |
 | Submission | Inline long-running operation |
-| Results | Inline operation response only |
+| Results | Inline responses or streamed JSONL files |
 | Batch metadata | Rejected locally |
 | Webhooks | Managed polling only |
 | Credentials | `GOOGLE_GENERATIVE_AI_API_KEY`, then `GEMINI_API_KEY` |
@@ -25,12 +25,12 @@ from batchwork import BatchRequest, Batchwork
 
 async with Batchwork() as client:
     job = await client.batch(
-        model="google/gemini-2.5-flash",
-        requests=[BatchRequest(custom_id="summary", prompt="Summarize this report.")],
+        model="google/gemini-3.5-flash-lite",
+        requests=[BatchRequest(custom_id="summary", prompt="Summarize in five words. The train was delayed by heavy snow.")],
     )
 ```
 
-`gemini/model` is accepted as an alias for `google/model`.
+You can use `gemini/model` as an alias for `google/model`.
 
 ## Embeddings
 
@@ -38,21 +38,21 @@ async with Batchwork() as client:
 from batchwork import BatchEmbeddingRequest
 
 job = await client.batch_embeddings(
-    model="google/gemini-embedding-001",
+    model="google/gemini-embedding-2",
     requests=[
         BatchEmbeddingRequest(
             custom_id="doc-1",
-            value="Document text",
-            dimensions=256,
+            value="title: Returns | text: Return unused items within 30 days.",
+            dimensions=768,
             provider_options={
-                "google": {"taskType": "RETRIEVAL_DOCUMENT"}
+                "google": {"autoTruncate": False}
             },
         )
     ],
 )
 ```
 
-Batchwork maps canonical `dimensions` to output dimensionality and moves it with task type and title into Google’s `embedContentConfig` for the batch.
+With Gemini Embedding 2, describe the task in the input. The older `gemini-embedding-001` accepts `taskType`, for example `RETRIEVAL_DOCUMENT`. Batchwork rejects `taskType` for Embedding 2 before upload. If you change embedding models, re-embed your stored documents and queries together.
 
 ## Image generation
 
@@ -60,7 +60,7 @@ Batchwork maps canonical `dimensions` to output dimensionality and moves it with
 from batchwork import BatchImageRequest
 
 job = await client.batch_images(
-    model="google/gemini-3-pro-image-preview",
+    model="google/gemini-nano-banana-3",
     requests=[
         BatchImageRequest(
             custom_id="forest",
@@ -72,43 +72,43 @@ job = await client.batch_images(
 )
 ```
 
-Google requires exactly one generated image per request. `aspect_ratio` and `seed` are serialized; generic `size` is not.
+Request one image per item. Use `aspect_ratio` and `seed` where supported. For output resolution, pass `imageConfig.imageSize` in the Google options. For example, use `{"imageConfig":{"imageSize":"8K"}}` with Nano Banana 3.
 
-## Lifecycle
+## Submission and retrieval
 
-1. Each request is wrapped as `{metadata: {key: custom_id}, request: ...}`.
-2. Text/images call `models/{model}:batchGenerateContent`; embeddings call `models/{model}:asyncBatchEmbedContent`.
-3. The returned `batches/{id}` operation is polled.
-4. Inline responses are correlated through their metadata key.
-5. Cancellation uses `batches/{id}:cancel`.
+Batchwork puts each `custom_id` in the request metadata. It sends text and image batches to `:batchGenerateContent` and embeddings to `:asyncBatchEmbedContent`. Poll `batches/{id}` for status or call `job.cancel()` to request cancellation.
 
-The effective inline upload maximum is the lower of the configured Batchwork limit and 20 MiB.
+The 20 MiB limit applies to the entire serialized submission, including inline media. A lower `max_upload_bytes` still applies. Split a large job into smaller files before submitting. Batchwork only submits inline jobs, but it can also retrieve a job you created elsewhere.
 
-## Translation and options
+When Google returns a result file, `job.results()` streams the JSONL and matches each record by its key. Batchwork accepts a `files/<id>` reference and downloads it through your configured Google API host. For a gateway, route both `/v1beta` and `/download/v1beta` under the same path prefix.
 
-Google generation settings are nested under `generationConfig`. Provider options include response modalities, thinking configuration, media resolution, image configuration, safety settings, cached content, labels, service tier, retrieval configuration, Google Search, and other native tools.
+## CLI options
 
-Gemma models receive system text prepended to the first user message rather than `systemInstruction`. Gemini 3 has distinct mixed-tool and thought-signature behavior.
+Omit `--endpoint`. Batchwork chooses the Google method for your task. It rejects unknown keys, invalid option shapes and batch-level metadata before upload.
 
-## CLI capability contract
+### Text
 
-Google uses native APIs; the OpenAI-style `--endpoint` values do not apply. Exact text request-root provider-option keys are:
+Use `audioTimestamp`, `cachedContent`, `imageConfig`, `labels`, `mediaResolution`, `responseModalities`, `retrievalConfig`, `safetySettings`, `serviceTier` and `thinkingConfig`. Batchwork puts generation settings in `generationConfig`. For Gemma models it prepends system text to the first user message. For Gemini 3 it also handles mixed tools and thought signatures.
 
-`audioTimestamp`, `cachedContent`, `imageConfig`, `labels`, `mediaResolution`, `responseModalities`, `retrievalConfig`, `safetySettings`, `serviceTier`, and `thinkingConfig`.
+### Embeddings
 
-Exact embedding keys are `content`, `outputDimensionality`, `taskType`, and `title`. Canonical `dimensions` maps to `outputDimensionality`; specifying both is a collision. Supported `taskType` values are provider-defined retrieval, semantic-similarity, classification, clustering, question-answering, and fact-verification task types. `content` is a complex list with one entry per input value.
+Choose either `--dimensions` or `outputDimensionality`. Batchwork puts this value and the following settings in `embedContentConfig`.
 
-Exact image keys are `googleSearch`, `imageConfig`, `mediaResolution`, `responseModalities`, and `thinkingConfig`. `imageConfig.aspectRatio` collides with canonical `aspect_ratio`. `imageConfig.imageSize` accepts `1K`, `2K`, or `4K`; `responseModalities` must contain `IMAGE` and optional `TEXT`. Canonical image `size` is unsupported and `n` is limited to exactly 1.
+- `autoTruncate` controls whether Google can shorten inputs that exceed the model’s limit.
+- `documentOcr` enables text recognition in documents. `audioTrackExtraction` extracts audio from video. Both take booleans.
+- `taskType` and `title` apply to models that support them. See [Gemini embeddings](https://ai.google.dev/gemini-api/docs/embeddings) for retrieval, similarity, classification, clustering and other task types.
 
-Unknown keys and basic shape/value errors fail locally. Submission-level batch metadata is unsupported and rejected before provider work. The inline serialized upload limit is 20 MiB, lower than the package's 200 MiB aggregate ceiling when applicable.
+To include additional media, use `content` with one list of parts per input value.
 
-## Media and result limits
+### Images
 
-Only HTTPS Gemini Files URLs under the configured provider origin and supported YouTube URLs pass directly. Other remote media is downloaded and inlined through the configured media resolver.
+Use `googleSearch`, `imageConfig`, `mediaResolution`, `responseModalities` and `thinkingConfig`. Set the aspect ratio once, either with `--aspect-ratio` or `imageConfig.aspectRatio`. Batchwork accepts `512`, `1K`, `2K`, `4K` and `8K` as strings for `imageConfig.imageSize`. The available sizes depend on the model. Include `IMAGE` in `responseModalities` and add `TEXT` if needed. Omit `--size` and keep `n` at 1.
 
-:::warning Batchwork supports inline result destinations only. If Google returns file-mode result fields, Batchwork raises `BatchworkError` instead of silently dropping output. :::
+## Media and results
 
-Results normalize first-candidate text, embedding values, inline image data, usage, and structured errors. Google provider timestamps are not normalized into snapshots. Imagen `:predict` models are outside Batchwork’s batch image scope.
+Gemini can fetch HTTPS Files URLs on the configured Google origin and supported YouTube URLs directly. For other remote media, Batchwork downloads the content through your media resolver and includes it in the request.
+
+Check `result.text` for the first candidate’s answer, `result.embedding` for vectors and `result.images` for inline image data. The result also includes any usage and structured errors Google reports. Snapshots omit Google timestamps. Batchwork doesn’t submit jobs to Imagen’s `:predict` endpoint.
 
 ## Official references
 

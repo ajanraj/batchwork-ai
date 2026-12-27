@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 
 from batchwork._typing import is_string_mapping
@@ -14,9 +15,43 @@ from batchwork.errors import (
 from batchwork.types import BatchProvider
 
 _GOOGLE_ASPECT_RATIOS = frozenset(
-    {"1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"}
+    {
+        "1:1",
+        "2:3",
+        "3:2",
+        "3:4",
+        "4:3",
+        "4:5",
+        "5:4",
+        "9:16",
+        "16:9",
+        "21:9",
+        "1:4",
+        "4:1",
+        "1:8",
+        "8:1",
+    }
 )
-_XAI_ASPECT_RATIOS = frozenset({"1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9"})
+_XAI_ASPECT_RATIOS = frozenset(
+    {
+        "auto",
+        "1:1",
+        "2:3",
+        "3:2",
+        "3:4",
+        "4:3",
+        "9:16",
+        "16:9",
+        "2:1",
+        "1:2",
+        "19.5:9",
+        "9:19.5",
+        "20:9",
+        "9:20",
+        "21:9",
+        "5:2",
+    }
+)
 _OPENAI_GPT_SIZES = frozenset({"1024x1024", "1024x1536", "1536x1024"})
 _OPENAI_DALLE_3_SIZES = frozenset({"1024x1024", "1024x1792", "1792x1024"})
 _OPENAI_DALLE_2_SIZES = frozenset({"256x256", "512x512", "1024x1024"})
@@ -69,6 +104,33 @@ def _validate_count(provider: BatchProvider, model_id: str, item: Mapping[str, o
         )
 
 
+def validate_openai_size(model_id: str, size: object) -> None:
+    if size is None:
+        return
+    if model_id.startswith("dall-e-3"):
+        valid = isinstance(size, str) and size in _OPENAI_DALLE_3_SIZES
+    elif model_id.startswith("dall-e-2"):
+        valid = isinstance(size, str) and size in _OPENAI_DALLE_2_SIZES
+    elif size == "auto":
+        return
+    elif model_id.startswith("gpt-image-2"):
+        match = re.fullmatch(r"([1-9][0-9]{0,3})x([1-9][0-9]{0,3})", str(size))
+        valid = False
+        if match:
+            width, height = map(int, match.groups())
+            valid = (
+                width % 16 == height % 16 == 0
+                and max(width, height) <= min(3840, 3 * min(width, height))
+                and 655_360 <= width * height <= 8_294_400
+            )
+    else:
+        valid = isinstance(size, str) and size in _OPENAI_GPT_SIZES
+    if not valid:
+        raise _UnsupportedSettingError(
+            f'batchwork: OpenAI model "{model_id}" does not support image size "{size}".'
+        )
+
+
 def _validate_canonical_settings(
     provider: BatchProvider,
     model_id: str,
@@ -95,19 +157,8 @@ def _validate_canonical_settings(
                 f'batchwork: provider "{provider.value}" does not support image '
                 f'aspect_ratio "{aspect}".'
             )
-    size = item.get("size")
-    if provider is BatchProvider.OPENAI and size is not None:
-        allowed_sizes = (
-            _OPENAI_DALLE_3_SIZES
-            if model_id.startswith("dall-e-3")
-            else _OPENAI_DALLE_2_SIZES
-            if model_id.startswith("dall-e-2")
-            else _OPENAI_GPT_SIZES
-        )
-        if size not in allowed_sizes:
-            raise _UnsupportedSettingError(
-                f'batchwork: OpenAI model "{model_id}" does not support image size "{size}".'
-            )
+    if provider is BatchProvider.OPENAI:
+        validate_openai_size(model_id, item.get("size"))
 
     image_config = options.get("imageConfig")
     if aspect is not None and (
@@ -141,6 +192,8 @@ def _validate_openai_options(model_id: str, options: Mapping[str, object]) -> No
             "user",
         }
         quality_values = {"auto", "high", "low", "medium"}
+        if model_id.startswith(("gpt-image-2.5", "gpt-image-2.6")):
+            quality_values.update({"xhigh", "max"})
     unsupported = sorted(set(options) - model_options)
     if unsupported:
         raise _ProviderOptionError(
@@ -190,14 +243,15 @@ def _validate_google_options(options: Mapping[str, object]) -> None:
             raise _ProviderOptionError(f'batchwork: provider option "{key}" must be an object.')
     image_config = options.get("imageConfig")
     if is_string_mapping(image_config) and "aspectRatio" in image_config:
-        if image_config["aspectRatio"] not in _GOOGLE_ASPECT_RATIOS:
+        aspect = image_config["aspectRatio"]
+        if not isinstance(aspect, str) or aspect not in _GOOGLE_ASPECT_RATIOS:
             raise _ProviderOptionError(
                 'batchwork: provider option "imageConfig.aspectRatio" is not supported by Google.'
             )
     if is_string_mapping(image_config) and "imageSize" in image_config:
-        if image_config["imageSize"] not in {"1K", "2K", "4K"}:
+        if image_config["imageSize"] not in ("512", "1K", "2K", "4K", "8K"):
             raise _ProviderOptionError(
-                'batchwork: provider option "imageConfig.imageSize" must be one of: 1K, 2K, 4K.'
+                'batchwork: provider option "imageConfig.imageSize" must be 512, 1K, 2K, 4K, or 8K.'
             )
     if "mediaResolution" in options and options["mediaResolution"] not in {
         "MEDIA_RESOLUTION_LOW",
@@ -230,7 +284,7 @@ def _validate_xai_options(options: Mapping[str, object]) -> None:
         )
     enum_options = {
         "output_format": {"jpeg", "jpg", "png", "webp"},
-        "quality": {"high", "low", "medium"},
+        "quality": {"auto", "high", "low", "medium"},
         "resolution": {"1k", "2k"},
     }
     for key, allowed_values in enum_options.items():

@@ -56,6 +56,13 @@ are published at:
 - `https://batchwork.ajanraj.com/schemas/batchwork-cli-v1.schema.json`
 - `https://batchwork.ajanraj.com/docs/reference/cli-machine-schema`
 
+## Token usage
+
+Read `result.usage` when present. A missing count is unknown. A zero is a reported value.
+If you sum successful items, report how many provided usage and avoid adding a batch total
+to the same counts. The terminal summary and local list display are for people. Keep parsing
+the versioned JSON records in scripts.
+
 ## Stream handling
 
 For JSONL, process only complete lines and retain lines emitted before later failure. The first

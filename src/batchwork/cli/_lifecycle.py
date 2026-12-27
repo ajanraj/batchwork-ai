@@ -18,6 +18,7 @@ from batchwork._read_retry import (
     _retryable_read_failure,
 )
 from batchwork.client import Batchwork
+from batchwork.providers.shared import usage_from_body
 from batchwork.types import (
     BatchProvider,
     BatchRef,
@@ -25,6 +26,7 @@ from batchwork.types import (
     BatchResultStatus,
     BatchSnapshot,
     BatchStatus,
+    BatchUsage,
     is_terminal_status,
 )
 
@@ -56,15 +58,18 @@ from ._registry import (
     RegistryNameConflict,
     RegistrySchemaError,
     adopt_job,
+    cache_result_usage,
     get_job,
     is_job_name,
     is_record_id,
     update_job,
 )
+from ._signals import interruptible_io
 from ._state import OutputMode, RootOptions
 from ._submit_text import (
     ResolvedRoute,
     _resolve_route,
+    recovery_route_args,
     resolve_registered_route,
     resolve_route_descriptor,
 )
@@ -82,6 +87,7 @@ class LifecycleOptions:
     name: str | None
     modality: Modality | None = None
     operation: str = "status"
+    no_profile: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +119,12 @@ class LifecycleResult:
     item_failed: bool = False
     item_successes: int = 0
     item_failures: int = 0
+    result_usage: BatchUsage | None = None
+    partial_usage: bool = False
+
+    @property
+    def batch_usage(self) -> BatchUsage | None:
+        return usage_from_body(self.snapshot.raw)
 
 
 class LifecycleFailure(CliFailure):
@@ -165,6 +177,7 @@ def duration_seconds(duration: str | None) -> float | None:
 def _direct_flags(options: LifecycleOptions) -> bool:
     return any(
         (
+            options.no_profile,
             options.base_url,
             options.api_key_env,
             options.header,
@@ -207,7 +220,7 @@ def resolve_job(root: RootOptions, options: LifecycleOptions) -> ResolvedJob:
     if provider is not None and provider_job_id is not None:
         if root.profile is not None and _direct_flags(options):
             raise CliUsageError("--profile cannot be combined with direct routing flags.")
-        profile_name, profile = select_profile(loaded, root.profile)
+        profile_name, profile = select_profile(loaded, root.profile, ambient=not options.no_profile)
         route = _resolve_route(
             provider,
             api_key_env=options.api_key_env,
@@ -292,6 +305,7 @@ def resolve_job(root: RootOptions, options: LifecycleOptions) -> ResolvedJob:
             header=(),
             header_env=(),
             profile=settings,
+            legacy_route=record.legacy_route,
         )
         if candidate.fingerprint != record.route.fingerprint:
             direct = record.job.provider_reference
@@ -368,36 +382,10 @@ def _lifecycle_provider_failure(
     return LifecycleFailure(failure.envelope)
 
 
-def _persist(resolved: ResolvedJob, snapshot: BatchSnapshot) -> None:
-    if (
-        resolved.registry_path is not None
-        and resolved.record is not None
-        and resolved.record.job.record_id is not None
-    ):
-        update_job(
-            resolved.registry_path,
-            resolved.record.job.record_id,
-            snapshot,
-            datetime.now(UTC),
-            profile=(
-                resolved.selected_profile
-                if resolved.selected_profile is not None
-                and resolved.record.job.profile != resolved.selected_profile
-                else None
-            ),
-        )
-
-
 def _recovery_command(operation: str, resolved: ResolvedJob) -> list[str]:
     command = ["batchwork", operation, resolved.machine_job]
-    if resolved.record is not None:
-        return command
-    route = resolved.route.registry
-    command.extend(["--api-key-env", route.api_key_env])
-    if route.base_url:
-        command.extend(["--base-url", route.base_url])
-    for name, variable in sorted(route.header_env.items()):
-        command.extend(["--header-env", f"{name}={variable}"])
+    if resolved.record is None:
+        command.extend(recovery_route_args(resolved.route.registry))
     return command
 
 
@@ -441,9 +429,33 @@ def _signal_failure(
     return LifecycleFailure(ErrorEnvelope(error=detail))
 
 
-def _persist_or_fail(operation: str, resolved: ResolvedJob, snapshot: BatchSnapshot) -> None:
+def _persist_or_fail(
+    operation: str,
+    resolved: ResolvedJob,
+    snapshot: BatchSnapshot,
+    *,
+    result_usage: BatchUsage | None = None,
+) -> None:
+    path = resolved.registry_path
+    record = resolved.record
+    if path is None or record is None or record.job.record_id is None:
+        return
     try:
-        _persist(resolved, snapshot)
+        if result_usage is not None:
+            if record.usage is None and usage_from_body(snapshot.raw) is None:
+                cache_result_usage(path, record.job.record_id, result_usage)
+            return
+        update_job(
+            path,
+            record.job.record_id,
+            snapshot,
+            datetime.now(UTC),
+            profile=(
+                resolved.selected_profile
+                if record.job.profile != resolved.selected_profile
+                else None
+            ),
+        )
     except (OSError, sqlite3.Error) as error:
         provider_reference = f"{resolved.provider.value}:{resolved.provider_job_id}"
         direct = ResolvedJob(
@@ -467,9 +479,7 @@ def _persist_or_fail(operation: str, resolved: ResolvedJob, snapshot: BatchSnaps
                     provider=resolved.provider,
                     job=provider_reference,
                     routing_fingerprint=resolved.route.registry.fingerprint,
-                    registry_path=(
-                        str(resolved.registry_path) if resolved.registry_path is not None else None
-                    ),
+                    registry_path=str(path),
                     recovery=Recovery(
                         action="resume_with_direct_reference",
                         command=_recovery_command(operation, direct),
@@ -549,7 +559,7 @@ async def status_job(root: RootOptions, options: LifecycleOptions) -> LifecycleR
     resolved = resolve_job(root, options)
     active = _activate("status", resolved)
     try:
-        async with Batchwork() as client:
+        async with interruptible_io(), Batchwork() as client:
             job = await _retry_read(lambda: client.get_batch(_ref(resolved)))
     except (InterruptionRequested, TerminationRequested) as error:
         raise _signal_failure(error, "status", resolved) from None
@@ -580,7 +590,7 @@ async def wait_job(
     try:
         try:
             async with asyncio.timeout(timeout_seconds):
-                async with Batchwork() as client:
+                async with interruptible_io(), Batchwork() as client:
                     job = await _retry_read(
                         lambda: client.get_batch(_ref(resolved)), deadline=deadline
                     )
@@ -667,11 +677,26 @@ def _nonterminal_failure(resolved: ResolvedJob, snapshot: BatchSnapshot) -> Life
     )
 
 
+def _sum_usage(previous: BatchUsage | None, current: BatchUsage) -> BatchUsage:
+    if previous is None:
+        return current
+
+    def add(left: int | None, right: int | None) -> int | None:
+        # A missing breakdown on one item makes that field unknown for the whole batch.
+        return left + right if left is not None and right is not None else None
+
+    return BatchUsage(
+        input_tokens=add(previous.input_tokens, current.input_tokens),
+        output_tokens=add(previous.output_tokens, current.output_tokens),
+        total_tokens=add(previous.total_tokens, current.total_tokens),
+    )
+
+
 async def results_job(
     root: RootOptions,
     options: LifecycleOptions,
     *,
-    on_result: Callable[[ResolvedJob, BatchResult], None | Awaitable[None]] | None = None,
+    on_result: Callable[[ResolvedJob, BatchResult], Awaitable[None] | None] | None = None,
     on_snapshot: Callable[[ResolvedJob, BatchSnapshot], None] | None = None,
     on_retry: Callable[[], None] | None = None,
     output_is_streaming: bool = False,
@@ -687,8 +712,11 @@ async def results_job(
     snapshot: BatchSnapshot | None = None
     job = None
     try:
-        async with Batchwork() as client:
+        async with interruptible_io(), Batchwork() as client:
             for attempt in range(_READ_ATTEMPTS):
+                # Keep streaming modes bounded and discard counts from abandoned attempts.
+                result_usage: BatchUsage | None = None
+                usage_reports = 0
                 try:
                     job = await client.get_batch(_ref(resolved))
                     snapshot = job.snapshot
@@ -709,6 +737,9 @@ async def results_job(
                                 await emitted
                         if item.status is BatchResultStatus.SUCCEEDED:
                             item_successes += 1
+                            if item.usage is not None:
+                                result_usage = _sum_usage(result_usage, item.usage)
+                                usage_reports += 1
                         else:
                             item_failures += 1
                         active.records_emitted = initial_records_emitted + (
@@ -787,6 +818,11 @@ async def results_job(
     if job is None:
         raise RuntimeError("batchwork: results completed without a provider job")
     resolved = _adopt_if_requested(root, options, resolved, job.snapshot, "results")
+    if result_usage is not None and not result_usage.model_dump(exclude_none=True):
+        result_usage = None
+    partial_usage = usage_reports < max(item_successes, job.snapshot.request_counts.completed)
+    if result_usage is not None and not partial_usage:
+        _persist_or_fail("results", resolved, job.snapshot, result_usage=result_usage)
     return LifecycleResult(
         resolved,
         job.snapshot,
@@ -794,6 +830,8 @@ async def results_job(
         bool(item_failures),
         item_successes,
         item_failures,
+        result_usage,
+        partial_usage,
     )
 
 
@@ -802,7 +840,7 @@ async def cancel_job(root: RootOptions, options: LifecycleOptions) -> LifecycleR
     active = _activate("cancel", resolved)
     snapshot: BatchSnapshot | None = None
     try:
-        async with Batchwork() as client:
+        async with interruptible_io(), Batchwork() as client:
             job = await client.get_batch(_ref(resolved))
             if not is_terminal_status(job.status):
                 await job._request_cancel()
@@ -866,6 +904,7 @@ def render_results(
     *,
     materialization: Materialization | None = None,
     color: bool = False,
+    show_usage: bool = True,
 ) -> str:
     items = result.results or []
     if mode is OutputMode.JSON:
@@ -891,6 +930,7 @@ def render_results(
         result,
         materialization=materialization,
         color=color,
+        show_usage=show_usage,
     )
 
 

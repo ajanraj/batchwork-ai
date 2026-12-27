@@ -1,7 +1,9 @@
 ---
 title: Examples
-description: "Worked examples for submitting requests, using messages and tools, resuming jobs, and running live provider checks with Batchwork."
+description: "Try Python examples for text and embeddings, attach a chart to a request, resume a saved job and opt in to live provider tests."
 ---
+
+Run these snippets in an async function or a notebook that supports top-level `await`. [Set up credentials](/docs/configuration#environment-variables) first. Each submission creates a real provider job.
 
 ## Text batch
 
@@ -10,21 +12,21 @@ from batchwork import BatchRequest, Batchwork
 
 async with Batchwork() as client:
     job = await client.batch(
-        model="openai/gpt-5.6-sol",
+        model="openai/gpt-6-luna",
         requests=[
-            BatchRequest(custom_id="summary-1", prompt="Summarize this document."),
-            BatchRequest(custom_id="summary-2", prompt="Explain the result briefly."),
+            BatchRequest(custom_id="summary-1", prompt="Summarize in five words. Two more buses will run on Sundays."),
+            BatchRequest(custom_id="summary-2", prompt="Summarize in five words. A storm closed the coastal road."),
         ],
     )
     snapshot = await job.wait(poll_interval=15, timeout=3600)
     results = await job.collect()
 ```
 
-Provider output order is not stable. Join `results` to your inputs with `custom_id`.
+Use `custom_id` to look up the original request. The answers may arrive in a different order.
 
 ## Classification evaluation
 
-The [classification guide](/docs/guides/classification) runs a reproducible, balanced 300-comment spam evaluation with `gpt-5.4-nano` through OpenAI's Responses Batch API. It covers public CSV ingestion, deterministic sampling, progress snapshots, result correlation, accuracy metrics, token usage, and cost.
+The [classification guide](/docs/guides/classification) walks through a real batch of 300 YouTube comments. It shows how to sample a public CSV, send it to OpenAI’s Responses Batch API with `gpt-5.4-nano`, score the labels and check the reported token counts and cost.
 
 ## Embedding batch
 
@@ -35,12 +37,16 @@ async with Batchwork() as client:
     job = await client.batch_embeddings(
         model="openai/text-embedding-3-small",
         requests=[
-            BatchEmbeddingRequest(custom_id="doc-1", value="First document"),
-            BatchEmbeddingRequest(custom_id="doc-2", value="Second document"),
+            BatchEmbeddingRequest(custom_id="doc-1", value="Unused items can be returned within 30 days."),
+            BatchEmbeddingRequest(custom_id="doc-2", value="International delivery takes five to ten business days."),
         ],
     )
     await job.wait()
-    vectors = {result.custom_id: result.embedding for result in await job.collect()}
+    vectors = {
+        result.custom_id: result.embedding
+        for result in await job.collect()
+        if result.status == "succeeded" and result.embedding is not None
+    }
 ```
 
 ## Messages, tools, and media
@@ -84,10 +90,10 @@ request = BatchRequest(
 )
 
 async with Batchwork() as client:
-    job = await client.batch(model="anthropic/claude-sonnet-4-6", requests=[request])
+    job = await client.batch(model="anthropic/claude-sonnet-5-6", requests=[request])
 ```
 
-Tool and media support varies by provider and model. Batchwork downloads media when a provider cannot safely consume its URL directly. Review the [provider matrix](/docs/configuration#supported-providers), provider-specific pages, and [remote-media security boundary](/docs/guides/security#remote-media).
+Replace `https://example.com/chart.png` with your chart. The model can request a call to `lookup_metric`, but your application still has to handle the call. Check [provider support](/docs/configuration#supported-providers) and [how Batchwork handles remote media](/docs/guides/security#remote-media) before sending private files.
 
 ## Resume an existing batch
 
@@ -102,33 +108,33 @@ async with Batchwork() as client:
     results = await job.collect()
 ```
 
-Credentials follow the same precedence for submissions and resumed jobs. See [Configuration](/docs/configuration#credential-precedence).
+Replace `batch_123` with the ID you saved at submission. Use the same provider account. See [Configuration](/docs/configuration#credential-precedence).
 
 ## Live provider acceptance tests
 
-Live tests create real provider batches, perform network requests, and may incur provider charges. Enable only the flows you intend to exercise:
+From the repository root, you can check a provider end to end. These tests create billable jobs. Only set model variables for the cases you intend to run.
 
 ```bash
 BATCHWORK_RUN_LIVE=1 uv run pytest -m live tests/live
 ```
 
-Set the normal provider API-key variable and a model variable using:
+Each case needs a provider API key and a model variable with this naming pattern.
 
 ```text
 BATCHWORK_LIVE_<PROVIDER>_<MODALITY>_MODEL
 ```
 
-Examples:
+For example, choose one or more of these models.
 
 ```text
-BATCHWORK_LIVE_OPENAI_TEXT_MODEL=gpt-5.6-sol
+BATCHWORK_LIVE_OPENAI_TEXT_MODEL=gpt-6-luna
 BATCHWORK_LIVE_OPENAI_EMBEDDINGS_MODEL=text-embedding-3-small
-BATCHWORK_LIVE_OPENAI_IMAGES_MODEL=gpt-image-2
-BATCHWORK_LIVE_GOOGLE_IMAGES_MODEL=gemini-3-pro-image-preview
-BATCHWORK_LIVE_XAI_IMAGES_MODEL=grok-imagine-image
+BATCHWORK_LIVE_OPENAI_IMAGES_MODEL=gpt-image-2.6-flare
+BATCHWORK_LIVE_GOOGLE_IMAGES_MODEL=gemini-nano-banana-3
+BATCHWORK_LIVE_XAI_IMAGES_MODEL=grok-imagine-image-2.0
 ```
 
-A model may be a bare provider model ID or full `provider/model` value. Missing model variables skip only their corresponding flow. Optional timing overrides:
+Use a model ID or the full `provider/model` name. For Azure, set `BATCHWORK_LIVE_AZURE_TEXT_MODEL` to the deployment name and [configure the Azure resource](/docs/providers/azure). Tests skip any case without a model variable. These settings override the polling interval and timeout.
 
 ```text
 BATCHWORK_LIVE_POLL_SECONDS=15

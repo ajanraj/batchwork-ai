@@ -1,32 +1,35 @@
 ---
 title: Batchwork for Python
-description: "One typed async Python API for provider-native AI batch jobs across OpenAI, Azure OpenAI, Anthropic, Google Gemini, Groq, Mistral, Together, and xAI."
+description: "Submit AI batch jobs from Python or the terminal, then check progress, resume interrupted work and match results to your inputs."
 ---
 
-Batchwork submits large text, embedding, image, image-edit, moderation, transcription, translation, and video workloads to eight provider-native batch APIs, then exposes one normalized job and result lifecycle. Use it as a typed async Python library, or from the terminal with the `batchwork` CLI, which gives scripts and coding agents the same lifecycle with stable JSON output and exit codes.
+Use Batchwork when you have a list of requests and can wait for the answers. Submit the list once, save the job ID, and read the results when they’re ready. You can work in Python or use the [command line](/docs/cli) with JSON output and stable exit codes.
+
+Here’s a single request you can run in an async function or notebook after [installing Batchwork](/docs/installation) and setting `OPENAI_API_KEY`.
 
 ```python
 from batchwork import BatchRequest, Batchwork
 
 async with Batchwork() as client:
     job = await client.batch(
-        model="openai/gpt-5.6-sol",
+        model="openai/gpt-6-luna",
         requests=[BatchRequest(custom_id="hello", prompt="Say hello")],
     )
+    print(job.provider, job.id)
     await job.wait(timeout=3600)
 
     async for result in job.results():
         print(result.custom_id, result.status, result.text)
 ```
 
+Jobs can take minutes or up to 24 hours. If the wait times out, [resume with the job ID](/docs/guides/jobs). Match results by `custom_id` because the provider can return them in any order.
+
 ## Start here
 
-- [Installation](/docs/installation): install with uv or pip and configure the first credential.
-- [Command-line interface](/docs/cli): the same batch lifecycle from your terminal, scripts, or coding agents.
-- [Configuration](/docs/configuration): model syntax, credentials, limits, and shared matrices.
-- [Jobs](/docs/guides/jobs): submit, poll, wait, cancel, and resume.
-- [Results](/docs/guides/results): stream records, correlate IDs, and handle partial failures.
-- [Examples](/docs/examples): complete text, embedding, media, and resume flows.
+- [Install the package](/docs/installation) and [choose a provider](/docs/providers).
+- [Submit a file from the terminal](/docs/cli) or [run a Python example](/docs/examples).
+- [Configure credentials and limits](/docs/configuration).
+- [Check a job](/docs/guides/jobs) or [handle errors in individual results](/docs/guides/results).
 
 ## Workloads
 
@@ -54,4 +57,4 @@ async with Batchwork() as client:
 - [CLI configuration and registry](/docs/reference/cli-configuration-registry)
 - [FAQ](/docs/faq)
 
-Provider processing is asynchronous and can take minutes or up to 24 hours. Output order is not stable; correlate through `custom_id`. Provider-owned pricing, limits, and model eligibility can change independently of Batchwork.
+Check your provider’s current prices, limits and model availability before submitting a large job.

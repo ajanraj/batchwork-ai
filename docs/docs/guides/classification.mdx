@@ -1,11 +1,11 @@
 ---
 title: Classification evaluation
-description: "Run and score a reproducible text-classification batch evaluation on public CSV data for about a fraction of a cent."
+description: "Classify a balanced sample of 300 YouTube comments and calculate accuracy, precision, recall, F1 and token usage."
 ---
 
-This example classifies public YouTube comments as `ham` or `spam` with `gpt-5.4-nano` through OpenAI's Responses Batch API. It uses a deterministic, balanced sample of 300 comments: large enough to exercise submission, polling, collection, and scoring without creating a large bill.
+How many ordinary comments would a spam filter flag by mistake? In a July 2026 run, `gpt-5.4-nano` flagged 12 of 150 ordinary comments and missed 17 of 150 spam comments. This guide shows how to reproduce the sample and score a new run with OpenAI’s Responses Batch API.
 
-The source is UCI's [YouTube Spam Collection](https://archive.ics.uci.edu/dataset/380/youtube%2Bspam%2Bcollection), which contains 1,956 labeled comments across five CSV files and is licensed under CC BY 4.0. The example sends only comment content to OpenAI; it does not send author, date, or source comment-ID fields.
+UCI’s [YouTube Spam Collection](https://archive.ics.uci.edu/dataset/380/youtube%2Bspam%2Bcollection) contains 1,956 labeled comments in five CSV files under CC BY 4.0. The script selects 150 comments per class with a fixed seed. Each prompt contains the comment text. Author names, dates and original comment IDs stay out of the requests.
 
 ## Download the dataset
 
@@ -17,7 +17,7 @@ curl -fL \
 
 ## Run the evaluation
 
-Save this as `classify_youtube_spam.py`:
+Save the following script as `classify_youtube_spam.py`. It asks the model for one label per comment and uses `custom_id` to match the answers to the expected labels.
 
 ```python
 from __future__ import annotations
@@ -194,7 +194,7 @@ if __name__ == "__main__":
     asyncio.run(main())
 ```
 
-Put `OPENAI_API_KEY` in a Git-ignored `.env` file, then run:
+Set `OPENAI_API_KEY` in a Git-ignored `.env` file. This command submits 300 requests to OpenAI and may incur charges.
 
 ```bash
 uv run --env-file .env python \
@@ -205,7 +205,7 @@ Do not put a real API key in source code or commit the `.env` file.
 
 ## Observe progress elsewhere
 
-Persist the printed batch ID if the process may stop. Another process can query the same job without retaining the original inputs:
+Save the batch ID printed by the script. You can check progress from another process without reopening the dataset.
 
 ```python
 from batchwork import BatchProvider, BatchRef, Batchwork
@@ -217,11 +217,11 @@ async with Batchwork() as client:
     print(job.status, job.request_counts)
 ```
 
-`poll()` refreshes a job already in memory; `get_batch()` reconstructs one from its provider identity. See [Jobs](/docs/guides/jobs) for cancellation and service-oriented polling.
+Use `poll()` to refresh a job in memory and `get_batch()` to resume it from an ID. See [Jobs](/docs/guides/jobs) for cancellation and polling.
 
 ## Observed run
 
-On July 18, 2026, the deterministic sample above produced:
+These figures come from the July 18, 2026 run. The script reports provider failures and invalid labels separately and scores only valid predictions.
 
 ```text
 evaluated=300 provider_errors=0 invalid_outputs=0
@@ -230,6 +230,6 @@ confusion_matrix tp=133 tn=138 fp=12 fn=17
 input_tokens=27067 output_tokens=1500
 ```
 
-At that run's `gpt-5.4-nano` Batch rates, token usage cost approximately `$0.00729` before tax, credits, and account-level adjustments. Model behavior, pricing, and provider availability can change; use the [current model page](https://developers.openai.com/api/docs/models/gpt-5.4-nano) and the provider billing dashboard for current cost.
+At the `gpt-5.4-nano` Batch rates on that date, the tokens cost approximately `$0.00729` before taxes, credits and account adjustments. Check the [current model page](https://developers.openai.com/api/docs/models/gpt-5.4-nano) and your billing dashboard before budgeting for a new run.
 
-This is an evaluation slice, not a production threshold. It deliberately uses equal class counts, unlike the natural prevalence of comments on a deployment. Choose metrics, thresholds, and representative data for the real decision cost, especially when false positives and false negatives have different impact.
+The sample is half spam by design. If your actual queue contains far less spam, even a small false-positive rate could flag many legitimate comments. Evaluate on a representative sample and decide how to weigh a missed spam comment against a hidden legitimate one.

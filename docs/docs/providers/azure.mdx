@@ -1,9 +1,9 @@
 ---
 title: Azure OpenAI
-description: "Azure OpenAI Batch support in Batchwork for chat, responses, and completion deployments with api-key authentication and OpenAI wire format."
+description: "Submit Azure OpenAI text batches with a deployment name, an Azure resource and an API key or authorization header."
 ---
 
-Azure OpenAI speaks the OpenAI wire format through a dedicated adapter. String models use `azure/<deployment>`; Chat Completions, Responses, and legacy Completions deployments are supported for text batches only.
+Use `azure/<deployment>` for an Azure OpenAI text batch. The part after the slash is the deployment name you chose in Azure. If you named your deployment `reports`, use `azure/reports`.
 
 ## At a glance
 
@@ -26,34 +26,44 @@ from batchwork import BatchRequest, Batchwork
 
 async with Batchwork() as client:
     job = await client.batch(
-        model="azure/gpt-5.6-sol",
-        requests=[BatchRequest(custom_id="summary", prompt="Summarize this report.")],
+        model="azure/reports",
+        requests=[BatchRequest(custom_id="summary", prompt="Summarize in one sentence. Revenue grew 8% and costs fell 2%.")],
     )
 ```
 
-The model segment after `azure/` is the deployment name, not a foundation model ID.
+To use Responses from the CLI, set `AZURE_RESOURCE_NAME` and `AZURE_OPENAI_API_KEY` in your environment, then submit a file with one prompt per line.
+
+```bash
+batchwork submit text reports.txt --model azure/reports --endpoint responses --provider-options '{"instructions":"Summarize each report in one sentence."}'
+```
 
 ## Endpoint and credentials
 
-The base URL resolves from an explicit `base_url`, `AZURE_BASE_URL`, or `AZURE_RESOURCE_NAME` (which becomes `https://NAME.openai.azure.com/openai/v1`). Azure hostnames are normalized: a bare `https://r.openai.azure.com`, one ending `/openai`, and one ending `/openai/v1` all resolve to `https://r.openai.azure.com/openai/v1`. Non-Azure gateway hosts are passed through untouched.
+An explicit `base_url` takes priority over `AZURE_BASE_URL`. If neither is set, Batchwork builds `https://NAME.openai.azure.com/openai/v1` from `AZURE_RESOURCE_NAME`. Give it the resource name alone.
 
-Authentication uses an `api-key` header rather than a bearer token. `AZURE_API_KEY` is checked before `AZURE_OPENAI_API_KEY`; a caller-supplied `Authorization` or `api-key` header suppresses the environment lookup. Missing resource or key configuration fails with a concrete error before upload.
+Starting in 0.4.0, the CLI saves the resolved endpoint with each new job. If you submitted a job with `AZURE_RESOURCE_NAME` in 0.3.0, set that variable to the original resource before resuming the job. The older registry didn’t store the resource name.
+
+For an Azure host you can supply the bare hostname with `https://`, the `/openai` root or the full `/openai/v1` path. Batchwork preserves custom gateway paths as written.
+
+For key authentication, Batchwork checks `AZURE_API_KEY` first, then `AZURE_OPENAI_API_KEY`. It sends the key in the `api-key` header. If you supply `Authorization` or `api-key` yourself, Batchwork skips that automatic lookup.
+
+If your gateway needs both headers, pass `--header-env Authorization=GATEWAY_AUTH` and `--api-key-env AZURE_API_KEY`. Set `GATEWAY_AUTH` to the full header value, including the `Bearer` prefix if required. In a profile, use `header_env` and `api_key_env` for the same settings.
+
+Jobs saved by 0.3.0 still use the key variable recorded at submission, even if you also supplied an authorization header. Keep both variables available until those jobs finish.
 
 ## Request translation
 
-Azure reuses the OpenAI serializer, so request translation, media handling, and provider options behave exactly like [OpenAI](/docs/providers/openai): `provider_options` are read under the `openai` key with the same exact option spellings.
+In Python, put Azure options under `provider_options={"openai": {...}}`. In the CLI, pass just the inner object. See the [OpenAI option names](/docs/providers/openai). For a custom deployment name that hides a reasoning model, set `forceReasoning` to `true`.
 
-Azure batch creation only accepts `/v1/chat/completions` for text batches and does not validate line URLs, so Responses and Completions lines keep their per-line `/v1/responses` or `/v1/completions` URL while the batch is created against `/v1/chat/completions`.
+The batch creation request uses `/v1/chat/completions` for all three text endpoints. Each JSONL line still names the endpoint you selected, including `/v1/responses` or `/v1/completions`.
 
 ## Results
 
-Results normalize through the OpenAI-compatible output/error file parser; text, usage, and item errors behave like [OpenAI](/docs/providers/openai).
-
-Azure does not support embeddings, image generation or editing, moderation, audio transcription or translation, or video generation through Batchwork.
+Read text, usage and individual errors just as you would for [OpenAI](/docs/providers/openai). Batchwork currently supports only text batches on Azure.
 
 ## Official references
 
-- [Azure OpenAI Batch API](https://learn.microsoft.com/azure/ai-foundry/openai/how-to/batch)
+- [Azure OpenAI Batch API](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/batch)
 - [Azure OpenAI deployments](https://learn.microsoft.com/azure/ai-foundry/openai/how-to/create-resource)
 
 See [Jobs](/docs/guides/jobs), [Results](/docs/guides/results), and [Provider overview](/docs/providers).

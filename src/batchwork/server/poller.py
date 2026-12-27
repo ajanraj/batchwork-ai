@@ -41,8 +41,8 @@ CredentialResolver = (
     ProviderCredentials
     | Callable[[BatchProvider], ProviderCredentials | Awaitable[ProviderCredentials]]
 )
-CompletionSink = Callable[[TrackedBatch, BatchSnapshot], None | Awaitable[None]]
-ErrorHandler = Callable[[TrackedBatch, Exception], None | Awaitable[None]]
+CompletionSink = Callable[[TrackedBatch, BatchSnapshot], Awaitable[None] | None]
+ErrorHandler = Callable[[TrackedBatch, Exception], Awaitable[None] | None]
 
 _TERMINAL = {"cancelled", "completed", "expired", "failed"}
 _EVENT_BY_STATUS: dict[str, WebhookEventType] = {

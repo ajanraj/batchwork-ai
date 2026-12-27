@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import signal
 import socket
 import ssl
 import threading
@@ -8,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import ClassVar
 
+import anyio
 import httpx
 import pytest
 from click.testing import CliRunner
@@ -15,7 +18,10 @@ from click.testing import CliRunner
 import batchwork.cli._commands as commands_module
 from batchwork._provider_failure import ProviderFailure, ProviderFailureError, ProviderFailureKind
 from batchwork._read_retry import _retry_delay, _retryable_read_failure
+from batchwork.cli import _signals
 from batchwork.cli._commands import cli
+from batchwork.cli._failures import InterruptionRequested, TerminationRequested
+from batchwork.client import Batchwork
 
 
 class _FailureHandler(BaseHTTPRequestHandler):
@@ -317,6 +323,70 @@ def test_missing_selected_credential_is_configuration_failure(
     assert error["code"] == "missing_environment_variable"
     assert "MISSING_PROVIDER_KEY" in error["message"]
     assert handler.requests == 0
+
+
+@pytest.mark.parametrize(
+    ("signal_error", "exit_code", "code"),
+    [(InterruptionRequested, 130, "interrupted"), (TerminationRequested, 143, "terminated")],
+)
+def test_signal_during_event_loop_callback_reaches_the_cli(
+    monkeypatch: pytest.MonkeyPatch,
+    signal_error: type[InterruptionRequested | TerminationRequested],
+    exit_code: int,
+    code: str,
+) -> None:
+    def interrupt() -> None:
+        raise signal_error
+
+    async def read(*_: object, **__: object) -> None:
+        asyncio.get_running_loop().call_soon(interrupt)
+        await asyncio.sleep(0)
+        pytest.fail("The event loop swallowed the signal.")
+
+    monkeypatch.setattr(commands_module, "status_job", read)
+    result = CliRunner().invoke(cli, ["--json", "status", "openai:batch_123"])
+
+    assert result.exit_code == exit_code
+    assert json.loads(result.stderr)["error"]["code"] == code
+
+
+@pytest.mark.parametrize(
+    ("signum", "exit_code", "code"),
+    [(signal.SIGINT, 130, "interrupted"), (signal.SIGTERM, 143, "terminated")],
+)
+def test_interrupt_during_connection_setup_preserves_wait_recovery(
+    monkeypatch: pytest.MonkeyPatch, signum: signal.Signals, exit_code: int, code: str
+) -> None:
+    async def connect(*_: object) -> None:
+        # HTTPX opens connections in an AnyIO task group, which groups synchronous errors.
+        async with anyio.create_task_group():
+            _signals.request_stop(signum, None)
+            await asyncio.sleep(0)
+            pytest.fail("The connection was not interrupted.")
+
+    monkeypatch.setattr(_signals, "requested", None)
+    monkeypatch.setattr(Batchwork, "get_batch", connect)
+    base_url = "https://gateway.example/v1"
+    result = CliRunner().invoke(
+        cli,
+        ["--json", "wait", "openai:batch_123", "--no-profile", "--api-key-env", "TEST_KEY"],
+        env={"TEST_KEY": "test", "OPENAI_BASE_URL": base_url},
+    )
+
+    assert result.exit_code == exit_code
+    assert result.stdout == ""
+    error = json.loads(result.stderr)["error"]
+    assert error["code"] == code
+    assert error["recovery"]["command"] == [
+        "batchwork",
+        "wait",
+        "openai:batch_123",
+        "--no-profile",
+        "--api-key-env",
+        "TEST_KEY",
+        "--base-url",
+        base_url,
+    ]
 
 
 def test_unexpected_machine_failure_is_safe_internal_envelope(

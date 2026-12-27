@@ -85,7 +85,7 @@ def test_signal_after_acceptance_emits_direct_identity_and_recovery(
     tmp_path: Path,
     fake_openai: tuple[str, list[tuple[str, dict[str, str], bytes]]],
     monkeypatch: pytest.MonkeyPatch,
-    signal_error: type[Exception],
+    signal_error: type[InterruptionRequested | TerminationRequested],
     exit_code: int,
     error_code: str,
 ) -> None:
@@ -416,7 +416,7 @@ def test_invalid_explicit_config_fails_before_source_or_provider_work(
         ("groq", "responses"),
         ("mistral", "completions"),
         ("together", "responses"),
-        ("xai", "chat-completions"),
+        ("xai", "completions"),
     ),
 )
 def test_submit_text_rejects_unsupported_provider_endpoint_before_provider_work(
@@ -1174,6 +1174,7 @@ def test_accepted_job_is_emitted_with_recovery_when_registry_write_fails(
         "batchwork",
         "status",
         "openai:batch_123",
+        "--no-profile",
         "--api-key-env",
         "TEST_OPENAI_KEY",
         "--base-url",

@@ -1,0 +1,1 @@
+{"schema_version":1,"type":"job","job":{"provider":"azure","provider_job_id":"batch_azure_text","provider_reference":"azure:batch_azure_text","routing_fingerprint":"4444444444444444444444444444444444444444444444444444444444444444","modality":"text","model":"azure/my-deployment","status":"completed","request_counts":{"total":2,"completed":2,"failed":0}}}

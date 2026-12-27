@@ -5,12 +5,13 @@ from __future__ import annotations
 import csv
 import json
 import math
+import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from io import StringIO
 from pathlib import Path
-from typing import BinaryIO, Generic, TypeVar
+from typing import BinaryIO, Final, Generic, TypeVar, get_args
 
 import click
 from pydantic import ValidationError
@@ -26,12 +27,14 @@ from batchwork.types import (
     BatchTranslationRequest,
     BatchVideoRequest,
     BatchworkModel,
+    LiteralToolChoice,
 )
 
 from ._contract import KnownErrorCode
 from ._failures import CliUsageError
 
 _READ_CHUNK_BYTES = 64 * 1024
+TOOL_CHOICES: Final = get_args(LiteralToolChoice)
 
 
 class InputFormat(StrEnum):
@@ -59,7 +62,7 @@ class _CsvField:
 
 
 def _tool_choice(value: str) -> str:
-    if value not in {"auto", "none", "required"}:
+    if value not in TOOL_CHOICES:
         raise ValueError
     return value
 
@@ -143,7 +146,10 @@ def _input_format(source: Path, explicit: str | None) -> InputFormat:
 def _read_source(source: Path, stdin: BinaryIO | None, input_format: InputFormat) -> str:
     if source == Path("-"):
         if stdin is None:
-            raise _usage("stdin is unavailable.", code="input_read_failed")
+            try:
+                stdin = sys.stdin.buffer
+            except AttributeError as error:
+                raise _usage("stdin is unavailable.", code="input_read_failed") from error
         stream = stdin
         label = "stdin"
         close = False

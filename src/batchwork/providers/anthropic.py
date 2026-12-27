@@ -15,7 +15,6 @@ from batchwork.types import (
     BatchProvider,
     BatchResult,
     BatchSnapshot,
-    BatchUsage,
     ProviderCredentials,
 )
 
@@ -30,6 +29,7 @@ from .shared import (
     request_json,
     stream_request,
     timestamp,
+    usage_from_body,
 )
 
 
@@ -56,7 +56,7 @@ class AnthropicAdapter:
         return base_url(credentials, "https://api.anthropic.com")
 
     def _headers(self, credentials: ProviderCredentials) -> dict[str, str]:
-        key = api_key(credentials, ["ANTHROPIC_API_KEY"], "Anthropic")
+        key = api_key(credentials, self.id, "Anthropic")
         return merge_headers(
             {
                 "x-api-key": key,
@@ -203,25 +203,13 @@ class AnthropicAdapter:
                         block_text = block.get("text")
                         if isinstance(block_text, str):
                             text += block_text
-            usage_raw = message.get("usage")
-            usage = usage_raw if is_string_mapping(usage_raw) else {}
-            input_tokens = usage.get("input_tokens")
-            output_tokens = usage.get("output_tokens")
-            normalized_usage = None
-            if isinstance(input_tokens, int) or isinstance(output_tokens, int):
-                normalized_usage = BatchUsage(
-                    input_tokens=input_tokens if isinstance(input_tokens, int) else None,
-                    output_tokens=output_tokens if isinstance(output_tokens, int) else None,
-                    total_tokens=(input_tokens if isinstance(input_tokens, int) else 0)
-                    + (output_tokens if isinstance(output_tokens, int) else 0),
-                )
             return BatchResult.model_validate(
                 {
                     "custom_id": custom_id,
                     "status": "succeeded",
                     "response": raw_message,
                     "text": text or None,
-                    "usage": normalized_usage,
+                    "usage": usage_from_body(message),
                 }
             )
         if kind == "errored":

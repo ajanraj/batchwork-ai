@@ -36,6 +36,7 @@ from .shared import (
     api_key,
     base_url,
     encode_jsonl,
+    max_upload_bytes,
     merge_headers,
     normalize_batch_status,
     request,
@@ -47,6 +48,8 @@ from .shared import (
 )
 
 _TOGETHER_INPUT_FILE_NAME = "batchwork.jsonl"
+_TOGETHER_MAX_LINE_BYTES = 10_000_000
+_TOGETHER_MAX_UPLOAD_BYTES = 100_000_000
 _FileUploader = Callable[
     [httpx.AsyncClient | None, str, Mapping[str, str], bytes, str], Awaitable[str]
 ]
@@ -217,7 +220,6 @@ class OpenAICompatibleAdapter:
         *,
         http_client: httpx.AsyncClient | None,
         default_base_url: str | None,
-        env_var: str,
         label: str,
         line_format: str = "method-url",
         completion_window: str = "24h",
@@ -234,7 +236,6 @@ class OpenAICompatibleAdapter:
         self.id = provider
         self._client = http_client
         self._default_base_url = default_base_url
-        self._env_var = env_var
         self._label = label
         self._line_format = line_format
         self._completion_window = completion_window
@@ -258,7 +259,7 @@ class OpenAICompatibleAdapter:
     def _headers(self, credentials: ProviderCredentials) -> dict[str, str]:
         if self._auth_headers is not None:
             return merge_headers(self._auth_headers(credentials), credentials)
-        key = api_key(credentials, [self._env_var], self._label)
+        key = api_key(credentials, self.id, self._label)
         return merge_headers({"Authorization": f"Bearer {key}"}, credentials)
 
     def _snapshot(self, raw: Mapping[str, object], failure: ProviderFailure) -> BatchSnapshot:
@@ -315,7 +316,15 @@ class OpenAICompatibleAdapter:
                 lines.append(
                     {"custom_id": item.custom_id, "method": "POST", "url": normalized, "body": body}
                 )
-        payload = encode_jsonl(lines, limits, validate_upload=validate_upload)
+        max_line_bytes = None
+        if self.id is BatchProvider.TOGETHER:
+            max_line_bytes = _TOGETHER_MAX_LINE_BYTES
+            limits = BatchLimits(
+                max_upload_bytes=min(max_upload_bytes(limits), _TOGETHER_MAX_UPLOAD_BYTES)
+            )
+        payload = encode_jsonl(
+            lines, limits, max_line_bytes=max_line_bytes, validate_upload=validate_upload
+        )
         url = self._base(credentials)
         headers = self._headers(credentials)
         if self._file_uploader is None:
@@ -406,7 +415,6 @@ def openai_adapter(http_client: httpx.AsyncClient | None) -> OpenAICompatibleAda
         BatchProvider.OPENAI,
         http_client=http_client,
         default_base_url="https://api.openai.com/v1",
-        env_var="OPENAI_API_KEY",
         label="OpenAI",
     )
 
@@ -416,7 +424,6 @@ def groq_adapter(http_client: httpx.AsyncClient | None) -> OpenAICompatibleAdapt
         BatchProvider.GROQ,
         http_client=http_client,
         default_base_url="https://api.groq.com/openai/v1",
-        env_var="GROQ_API_KEY",
         label="Groq",
         normalize_endpoint=lambda endpoint: endpoint.removeprefix("/openai"),
     )
@@ -427,7 +434,6 @@ def together_adapter(http_client: httpx.AsyncClient | None) -> OpenAICompatibleA
         BatchProvider.TOGETHER,
         http_client=http_client,
         default_base_url="https://api.together.xyz/v1",
-        env_var="TOGETHER_API_KEY",
         label="Together AI",
         line_format="body-only",
         file_purpose="batch-api",

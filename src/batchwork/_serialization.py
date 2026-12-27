@@ -296,7 +296,9 @@ def _openai_content(
             if source is not None:
                 media_type = part.get("media_type", part.get("mediaType"))
                 top_level = media_type.split("/", 1)[0] if isinstance(media_type, str) else None
-                if provider == BatchProvider.OPENAI and top_level == "image":
+                if provider == BatchProvider.XAI and top_level != "image":
+                    raise BatchworkError("batchwork: use xAI Responses for file attachments.")
+                if provider in {BatchProvider.OPENAI, BatchProvider.XAI} and top_level == "image":
                     url = f"data:{media_type};base64,{source}" if inline else source
                     detail = _provider_options(part, provider).get("imageDetail")
                     parts.append(
@@ -1298,6 +1300,8 @@ def _defined_tool(
             }
         return None
     if provider == BatchProvider.XAI:
+        if kind is ModelKind.CHAT:
+            raise BatchworkError("batchwork: use xAI Responses for provider-defined tools.")
         mappings = {
             "xai.web_search": (
                 "web_search",

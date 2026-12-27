@@ -1,13 +1,13 @@
 ---
 title: Transcription
-description: "Transcribe hosted audio through Groq, Mistral, and Together AI batch endpoints with Batchwork's text and timestamped-segment results."
+description: "Transcribe recordings with Groq, Mistral or Together AI. Submit audio URLs in a batch and read timestamped segments when available."
 ---
 
-Audio transcription batches are supported through Groq (`whisper-large-v3`), Mistral (Voxtral models), and Together AI (`openai/whisper-large-v3`). Batch audio endpoints accept hosted URLs, not file uploads: `audio_url` must point at audio the provider can fetch during processing, and the URL must stay reachable.
+Give Groq, Mistral or Together AI a URL for each recording. The provider fetches the audio when it processes the batch. If you use signed URLs, make sure they’ll still work when the job runs.
 
 ## CLI
 
-Use `batchwork submit transcriptions` to return after registration or `batchwork run transcriptions` for the complete lifecycle. JSON, JSONL, CSV, and text sources map to `BatchTranscriptionRequest`; each line of text input is one `audio_url`.
+Put one `audio_url` per line in `audio-urls.txt`. The command below waits for the transcripts. If you only need the job ID now, use `batchwork submit transcriptions`.
 
 ```bash
 batchwork --json run transcriptions audio-urls.txt \
@@ -16,7 +16,7 @@ batchwork --json run transcriptions audio-urls.txt \
   --timestamp-granularity segment
 ```
 
-CSV columns are `custom_id`, required `audio_url`, and `language`. `--language` takes an ISO-639-1 code and `--timestamp-granularity` repeats for `segment` and `word` values.
+CSV requires `audio_url` and accepts `custom_id` and `language`. JSON and JSONL use the fields on `BatchTranscriptionRequest`. For `--language`, use a two-letter ISO 639-1 code such as `en`. You can repeat `--timestamp-granularity` to request both `segment` and `word` timestamps.
 
 ## Groq
 
@@ -40,7 +40,7 @@ async with Batchwork() as client:
     text, segments = result.text, result.segments
 ```
 
-Groq bodies carry `url` and `model`. Requesting `timestamp_granularities` also sets `response_format: "verbose_json"`.
+Groq expects `url` and `model` on each request. When you ask for timestamps, Batchwork requests `verbose_json`.
 
 ## Mistral
 
@@ -56,7 +56,7 @@ job = await client.batch_transcriptions(
 )
 ```
 
-Mistral bodies carry `file_url`; `model` moves to the job-creation payload like other Mistral batches. Mistral does not receive `response_format`.
+For Voxtral, Batchwork puts the audio URL in `file_url` and sends the model once when it creates the job. It omits `response_format`.
 
 ## Together AI
 
@@ -73,7 +73,7 @@ job = await client.batch_transcriptions(
 )
 ```
 
-Together bodies carry `file`, and audio JSONL lines include Together's required `method: "FILE"` marker. `timestamp_granularities` sets `response_format: "verbose_json"` like Groq.
+Together expects the URL in `file` with `method: "FILE"` on each JSONL line. As with Groq, asking for timestamps selects `verbose_json`.
 
 ## Result shape
 
@@ -82,10 +82,10 @@ result.text      # str | None — the transcript
 result.segments  # list[BatchTranscriptionSegment] | None
 ```
 
-A `BatchTranscriptionSegment` contains `text`, `start_second`, and `end_second`. Segments are populated when `timestamp_granularities` was requested and the provider returned spans.
+Each segment includes `text`, `start_second` and `end_second`. Check that `result.segments` is present before iterating. You’ll only get segments when you ask for timestamps and the provider supplies them.
 
 ## Unsupported providers
 
-Anthropic, Azure, Google Gemini, OpenAI, and xAI transcription submissions fail locally.
+Batchwork rejects transcription requests for providers other than Groq, Mistral and Together AI before upload.
 
 See [Translation](/docs/modalities/translations), [Provider overview](/docs/providers), and [Results](/docs/guides/results).

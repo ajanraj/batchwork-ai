@@ -1,16 +1,16 @@
 ---
 title: OpenAI
-description: "OpenAI Batch API support in Batchwork for text, embeddings, and generated images with normalized jobs and results."
+description: "Run OpenAI text, embedding, image generation, image editing and moderation batches. Choose an endpoint and set reasoning effort or image size."
 ---
 
-OpenAI uses a file-backed Batch API: Batchwork serializes JSONL, uploads it through Files, creates a batch, polls status, then streams the output and error files.
+Batchwork uploads a JSONL file to OpenAI and returns a job you can check later. Save the job ID. You can close the client while OpenAI processes the file, then [resume the job](/docs/guides/jobs) and read both successes and errors.
 
 ## At a glance
 
 | Property | Batchwork behavior |
 | --- | --- |
 | Output modalities | Text, embeddings, image generation, image edits, and moderation |
-| Text inputs | Messages, tools, images, supported file/audio forms; PDFs with Responses |
+| Text inputs | Messages, tools, images, supported audio and file inputs, including PDFs with Responses |
 | Endpoints | Chat Completions, Responses, legacy Completions, Embeddings, Image Generations, Image Edits, Moderations |
 | Submission | JSONL file upload, then `/batches` |
 | Results | Output and error JSONL files |
@@ -26,7 +26,7 @@ from batchwork import BatchRequest, Batchwork
 
 async with Batchwork() as client:
     job = await client.batch(
-        model="openai/gpt-5.6-sol",
+        model="openai/gpt-6-luna",
         requests=[
             BatchRequest(custom_id="fr", prompt="Capital of France? One word."),
             BatchRequest(custom_id="jp", prompt="Capital of Japan? One word."),
@@ -34,14 +34,14 @@ async with Batchwork() as client:
     )
 ```
 
-String OpenAI models default to Chat Completions. Select Responses or legacy Completions explicitly:
+A model string selects Chat Completions. For a reasoning task that needs tools, use Responses. In Python, set `kind=ModelKind.RESPONSES` on a `ModelSpec`. In the CLI, pass `--endpoint responses`.
 
 ```python
 from batchwork import BatchProvider, ModelKind, ModelSpec
 
 responses_model = ModelSpec(
     provider=BatchProvider.OPENAI,
-    model_id="gpt-5.6-sol",
+    model_id="gpt-6.3-astra",
     kind=ModelKind.RESPONSES,
 )
 ```
@@ -59,7 +59,7 @@ job = await client.batch_embeddings(
 )
 ```
 
-Use canonical `dimensions` to request a supported reduced width. The OpenAI-specific `user` field remains available through `provider_options`.
+Set `dimensions` to the number of values you want per embedding, if the model supports it. You can also pass `user` through `provider_options`.
 
 ## Image generation
 
@@ -67,7 +67,7 @@ Use canonical `dimensions` to request a supported reduced width. The OpenAI-spec
 from batchwork import BatchImageRequest
 
 job = await client.batch_images(
-    model="openai/gpt-image-2",
+    model="openai/gpt-image-2.6-flare",
     requests=[
         BatchImageRequest(
             custom_id="bike",
@@ -82,7 +82,9 @@ job = await client.batch_images(
 )
 ```
 
-Each item targets `/v1/images/generations`. `n` and model-supported `size` values are accepted. Provider options are validated by model family: DALL-E 3 supports `quality`, `style`, and `user`; DALL-E 2 supports `user`; GPT Image models support `background`, `moderation`, `outputFormat`, `outputCompression`, `quality`, and `user`. Generated image bytes are normalized into `result.images[].data`; usage is normalized when the provider returns it.
+Use `size="auto"` to let the model choose. For GPT Image 2, 2.5 and 2.6, you can also request a size such as `1536x864`. Both sides must be multiples of 16 and at most 3,840 pixels long. Keep the aspect ratio between 1:3 and 3:1 and the area between 655,360 and 8,294,400 pixels.
+
+Sunburst and Flare also accept `quality="xhigh"` and `quality="max"` in the OpenAI options. Larger images and higher quality can cost more. Read the base64 data from `result.images[0].data` and check `result.usage` when OpenAI reports it.
 
 ## Image editing
 
@@ -90,7 +92,7 @@ Each item targets `/v1/images/generations`. `n` and model-supported `size` value
 from batchwork import BatchImageEditRequest, BatchImageUrlRef
 
 job = await client.batch_image_edits(
-    model="openai/gpt-image-2",
+    model="openai/gpt-image-2.6-flare",
     requests=[
         BatchImageEditRequest(
             custom_id="recolor",
@@ -101,7 +103,7 @@ job = await client.batch_image_edits(
 )
 ```
 
-Edit requests target `/v1/images/edits` and accept `file_id` or `image_url` source references plus an optional `mask`. Edited images land on `result.images` like generation. See [Image editing](/docs/modalities/image-edits).
+Use a `file_id` for an image you’ve already uploaded or an `image_url` that OpenAI can fetch. You can supply a `mask` to restrict the edit. Read the new images from `result.images`. See [Image editing](/docs/modalities/image-edits).
 
 ## Moderation
 
@@ -114,7 +116,7 @@ job = await client.batch_moderations(
 )
 ```
 
-Text and `image_urls` inputs are supported; verdicts land on `result.moderation`. See [Moderation](/docs/modalities/moderations).
+Send text, `image_urls`, or both. Read the verdict from `result.moderation`. See [Moderation](/docs/modalities/moderations).
 
 ## Lifecycle
 
@@ -125,7 +127,7 @@ Text and `image_urls` inputs are supported; verdicts land on `result.moderation`
 5. `results()` streams both `output_file_id` and `error_file_id` when present.
 6. `cancel()` calls `/batches/{id}/cancel`.
 
-Provider-returned IDs are validated before being used in paths.
+Batchwork checks each file and job ID before using it in a request path.
 
 ## Request translation
 
@@ -138,39 +140,50 @@ Provider-returned IDs are validated before being used in paths.
 | System messages | May become developer messages or be omitted through OpenAI options |
 | Service tier | Removed for known unsupported model/tier combinations |
 
-OpenAI provider options cover endpoint-specific fields such as reasoning effort/summary, storage, response includes, previous response IDs, tool controls, service tier, log probabilities, caching, user identifiers, and embedding dimensions.
+On GPT-6.3 Astra, use `reasoningEffort` of `low`, `medium`, `high` or `xhigh`. Responses also accepts `max`. Astra rejects `none` and `reasoningMode="pro"`.
 
-## CLI capability contract
+GPT-6 Luna, [GPT-6 Sol](https://developers.openai.com/api/docs/models/gpt-6-sol) and GPT-6.1 Terra accept `reasoningEffort="none"`. With reasoning off, you can set `temperature` and `top_p`. Later Sol versions such as GPT-6.1 Sol reject `none`.
 
-Provider-option keys are exact and endpoint-specific.
+For example, this command submits the prompts in `questions.txt` as a single batch.
+
+```bash
+batchwork submit text questions.txt --model openai/gpt-6.3-astra --endpoint responses --provider-options '{"reasoningEffort":"high","reasoningSummary":"auto"}'
+```
+
+## CLI options by endpoint
+
+Pass the options object directly to `--provider-options`. Key names are case-sensitive.
 
 Shared Chat/Responses keys are `forceReasoning`, `logprobs`, `promptCacheKey`, `promptCacheRetention`, `safetyIdentifier`, `serviceTier`, `systemMessageMode`, and `user`.
 
 `chat-completions` additionally supports `logitBias`, `maxCompletionTokens`, `metadata`, `parallelToolCalls`, `prediction`, `reasoningEffort`, `store`, and `textVerbosity`.
 
-`responses` additionally supports `allowedTools`, `contextManagement`, `conversation`, `include`, `instructions`, `maxToolCalls`, `metadata`, `parallelToolCalls`, `previousResponseId`, `reasoningEffort`, `reasoningSummary`, `store`, `textVerbosity`, and `truncation`.
+`responses` additionally supports `allowedTools`, `contextManagement`, `conversation`, `include`, `instructions`, `maxToolCalls`, `metadata`, `parallelToolCalls`, `previousResponseId`, `reasoningEffort`, `reasoningMode`, `reasoningSummary`, `store`, `textVerbosity`, and `truncation`.
 
 `completions` supports exactly `echo`, `logitBias`, `logprobs`, `suffix`, and `user`.
 
-Embedding options are `dimensions` and `user`. Canonical `dimensions` collides with the provider option of the same name.
+For embeddings, choose either `--dimensions` or the `dimensions` provider option. Passing both fails before upload.
 
-Image keys across implemented model families are `background`, `moderation`, `outputCompression`, `outputFormat`, `quality`, `style`, and `user`. DALL-E 2 accepts only `user`; DALL-E 3 accepts `quality`, `style`, and `user`; GPT Image accepts `background`, `moderation`, `outputCompression`, `outputFormat`, `quality`, and `user`.
+GPT Image accepts `background`, `moderation`, `outputCompression`, `outputFormat`, `quality` and `user`. Use `jpeg` or `webp` for compression. The legacy DALL-E 3 serializer also recognizes `style`. [Check model availability](https://developers.openai.com/api/docs/deprecations) before reusing an older example.
 
-Unknown keys fail locally. Canonical `max_output_tokens` collides with `maxCompletionTokens`; Responses canonical `system` collides with `instructions`; canonical `tool_choice` collides with `allowedTools`; canonical image aspect ratio and seed are unsupported. Reasoning-mode sampling/penalty conflicts fail rather than being silently removed. Batch metadata is supported and forwarded. Image count is at most 1 for DALL-E 3 and 10 otherwise; model-family size and option enums are validated before upload.
+Set each value once. For example, use `--max-output-tokens` or `maxCompletionTokens`. On Responses, choose between `system` and `instructions`, and between `tool_choice` and `allowedTools`. Batchwork rejects unknown keys, conflicting sampling settings, and unsupported image options such as `seed` and `aspect_ratio` before upload.
+
+You can request up to ten images per item. The legacy DALL-E 3 serializer limits each item to one.
 
 ## Media and output
 
-Image URLs can pass directly to supported OpenAI text models. PDF URLs pass directly only for Responses; other media forms are resolved before serialization. Generated-image requests use `batch_images()` instead of `batch()`.
+OpenAI can fetch image URLs directly on supported models. Choose Responses if you want OpenAI to fetch a PDF URL. Batchwork resolves other media before it builds the request. To produce an image, call `batch_images()`.
 
 ## Results and errors
 
-Batchwork normalizes Chat, Completion, and Responses text, embedding vectors, generated images, usage, and item errors. Tool calls, finish reasons, citations, reasoning, and other provider fields remain in `result.response`.
+Read text, embeddings, images, moderation results, usage and errors from the matching result fields. For tool calls, finish reasons, citations and reasoning, inspect `result.response`.
 
-OpenAI is the only provider with `BatchPoller.handle_openai_webhook()`. It verifies signed `batch.*` events, retrieves authoritative state, and enters the same completion path used by managed polling.
+For OpenAI jobs you can call `BatchPoller.handle_openai_webhook()`. It verifies signed `batch.*` events and fetches the current job state before running the same completion handler as the poller.
 
 ## Official references
 
 - [OpenAI Batch API](https://developers.openai.com/api/docs/guides/batch)
+- [OpenAI reasoning models](https://developers.openai.com/api/docs/guides/reasoning)
 - [OpenAI image generation](https://developers.openai.com/api/docs/guides/image-generation)
 - [OpenAI webhooks](https://developers.openai.com/api/docs/guides/webhooks)
 - [OpenAI pricing](https://openai.com/api/pricing/)

@@ -1,10 +1,10 @@
 ---
 const features = [
-  ["Media inputs", "Use images, PDFs, text files, audio, and provider file references where the selected provider supports them."],
-  ["Three output types", "Run text batches on all seven providers, embeddings on three, and image generation on OpenAI, Google, and xAI."],
-  ["Persistent stores", "Track jobs in memory during development or use Redis-compatible storage in production."],
+  ["Media inputs", "Attach a PDF or recording, or point to a file you’ve already uploaded to a supported provider."],
+  ["Batch workloads", "Generate text, embeddings, images, and video. Edit images, moderate content, or transcribe and translate audio."],
+  ["Persistent stores", "Keep jobs in memory for a local test. Use Redis to share them across workers."],
   ["Signed webhooks", "Sign completion events, reject stale deliveries, and deduplicate retries by event ID."],
-  ["Provider options", "Pass provider-specific settings without changing the shared request and result models."],
+  ["Provider options", "Set options such as reasoning effort or image quality for a particular model."],
   ["No provider SDKs", "Batchwork talks to provider APIs directly with HTTPX."],
 ];
 ---
@@ -13,8 +13,8 @@ const features = [
   <div class="home-shell expansion__grid">
     <div class="section-heading">
       <p class="section-kicker">When you need more</p>
-      <h2 id="expansion-title">Add storage and webhooks without changing the batch API.</h2>
-      <p>Start with a script. Add persistence, media handling, scheduled polling, or signed delivery when the workload moves into production.</p>
+      <h2 id="expansion-title">Let a worker check on your jobs.</h2>
+      <p>Save the job ID when a user uploads a file. A scheduled worker can check for results and notify your app when they’re ready.</p>
       <a class="text-link" href="/docs/api">Browse the public API <span aria-hidden="true">→</span></a>
     </div>
     <div class="feature-index">

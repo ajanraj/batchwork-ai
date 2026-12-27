@@ -1,33 +1,30 @@
 import { defineConfig } from "blume";
+import { script } from "blume/analytics";
+import { filesystem } from "blume/sources";
 
 import { docsSidebar } from "./lib/navigation";
 
 export default defineConfig({
-  analytics: {
-    scripts: [
-      {
-        attributes: {
-          "data-website-id": "f1772f22-87d7-429a-99b7-4b7e119c7918",
-        },
-        src: "https://umami.ajanraj.com/script.js",
-        strategy: "defer",
+  analytics: [
+    script({
+      attributes: {
+        "data-website-id": "f1772f22-87d7-429a-99b7-4b7e119c7918",
       },
-      // Cloudflare Rocket Loader defers Blume's pre-paint theme script, which
-      // makes dark-mode pages paint light first. This copy is marked
-      // data-cfasync="false" so Rocket Loader leaves it alone and the theme is
-      // set before first paint even when Rocket Loader is enabled.
-      {
-        attributes: { "data-cfasync": "false" },
-        content:
-          '(()=>{const s=localStorage.getItem("blume-theme");const sys=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=s??sys;})();',
-      },
-    ],
-  },
+      src: "https://umami.ajanraj.com/script.js",
+      strategy: "defer",
+    }),
+    // Keep the theme in sync before Cloudflare Rocket Loader runs deferred scripts.
+    script({
+      attributes: { "data-cfasync": "false" },
+      content:
+        '(()=>{const s=localStorage.getItem("blume-theme");const sys=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=s??sys;})();',
+    }),
+  ],
   content: {
-    sources: [{ prefix: "docs", root: "docs", type: "filesystem" }],
+    sources: [filesystem({ prefix: "docs", root: "docs" })],
   },
   description:
-    "Unified async Python batch API for OpenAI, Anthropic, Google, Groq, Mistral, Together, and xAI.",
+    "Run batch jobs on OpenAI, Azure OpenAI, Anthropic, Google Gemini, Groq, Mistral, Together AI, and xAI with one async Python API and CLI.",
   deployment: { site: "https://batchwork.ajanraj.com" },
   github: {
     branch: "main",

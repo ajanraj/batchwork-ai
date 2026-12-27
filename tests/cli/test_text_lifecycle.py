@@ -24,6 +24,7 @@ if os.name != "nt":
 class _LifecycleHandler(BaseHTTPRequestHandler):
     requests: ClassVar[list[tuple[str, str]]] = []
     statuses: ClassVar[list[str]] = []
+    batch_usage: ClassVar[list[dict[str, object] | None]] = [None]
     result_documents: ClassVar[list[dict[str, object]]] = []
     result_gate: ClassVar[threading.Event | None] = None
     result_status: ClassVar[int] = 200
@@ -85,17 +86,20 @@ class _LifecycleHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             status = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+            usage = self.batch_usage.pop(0) if len(self.batch_usage) > 1 else self.batch_usage[0]
             terminal = status in {"completed", "failed", "expired", "cancelled"}
+            total = len(self.result_documents)
             self._json(
                 {
                     "id": "batch_123",
                     "status": status,
                     "request_counts": {
-                        "total": 1,
-                        "completed": 1 if status == "completed" else 0,
-                        "failed": 1 if status == "failed" else 0,
+                        "total": total,
+                        "completed": total if status == "completed" else 0,
+                        "failed": total if status == "failed" else 0,
                     },
                     **({"output_file_id": "file-output"} if terminal else {}),
+                    **({"usage": usage} if usage is not None else {}),
                 }
             )
         elif self.path == "/v1/files/file-output/content":
@@ -129,6 +133,7 @@ class _LifecycleHandler(BaseHTTPRequestHandler):
 def lifecycle_provider() -> tuple[str, type[_LifecycleHandler]]:
     _LifecycleHandler.requests = []
     _LifecycleHandler.statuses = ["completed"]
+    _LifecycleHandler.batch_usage = [None]
     _LifecycleHandler.result_documents = [
         {
             "custom_id": "request-0",
@@ -313,6 +318,14 @@ def test_installed_creation_and_lifecycle_commands_use_human_terminal_output(
         assert stderr == ""
 
     handler.statuses = ["in_progress", "completed", "completed"]
+    # The batch total can arrive on the results refresh after wait has completed.
+    handler.batch_usage = [None, None, {"input_tokens": 12, "output_tokens": 0, "total_tokens": 12}]
+    handler.result_documents = [
+        {
+            "custom_id": "request-0",
+            "response": {"status_code": 200, "body": {"usage": {"total_tokens": 9}}},
+        }
+    ]
     returncode, stdout, stderr = _run_with_tty(
         [
             _batchwork(),
@@ -333,7 +346,137 @@ def test_installed_creation_and_lifecycle_commands_use_human_terminal_output(
     assert "Job submitted" in stdout
     assert "Job completed" in stdout
     assert "Results" in stdout
+    assert "12 input · 0 output · 12 total" in stdout
+    assert stdout.count("Tokens") == 1
     assert stderr == ""
+
+
+def test_batch_tokens_survive_refresh_and_are_listed_offline(
+    tmp_path: Path,
+    lifecycle_provider: tuple[str, type[_LifecycleHandler]],
+) -> None:
+    base_url, handler = lifecycle_provider
+    handler.batch_usage = [
+        {
+            "input_tokens": 1200,
+            "output_tokens": 30,
+            "total_tokens": 1240,
+            "input_tokens_details": {"cached_tokens": 500},
+            "private": "never persisted",
+        }
+    ]
+    registry = tmp_path / "registry.sqlite3"
+    command = [_batchwork(), "--registry", str(registry)]
+
+    def invoke(*args: str) -> str:
+        result = subprocess.run(
+            [*command, *args], cwd=tmp_path, env=_environment(), capture_output=True, text=True
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stderr == ""
+        return result.stdout
+
+    tokens = "1,200 input · 30 output · 1,240 total"
+    saved = invoke("--human", "status", *_direct(base_url), "--save", "--name", "nightly")
+    assert tokens in saved and "never persisted" not in saved
+    assert tokens in invoke("--human", "wait", "nightly")
+    handler.batch_usage = [None]
+    handler.result_documents = [
+        {
+            "custom_id": "request-0",
+            "response": {"status_code": 200, "body": {"usage": {"total_tokens": 9}}},
+        }
+    ]
+    assert "9 total" in invoke("--human", "results", "nightly")
+    handler.requests.clear()
+    assert "1,240" in invoke("--human", "list")
+    assert "usage" not in json.loads(invoke("--json", "list"))["jobs"][0]
+    assert handler.requests == []
+    with sqlite3.connect(registry) as connection:
+        assert "never persisted" not in "\n".join(connection.iterdump())
+
+
+def test_partial_usage_is_marked_and_never_saved_as_a_batch_total(
+    tmp_path: Path,
+    lifecycle_provider: tuple[str, type[_LifecycleHandler]],
+) -> None:
+    base_url, handler = lifecycle_provider
+    handler.result_documents.append(
+        {
+            "custom_id": "request-1",
+            "response": {"status_code": 200, "body": {"usage": {"total_tokens": 3}}},
+        }
+    )
+    registry = tmp_path / "registry.sqlite3"
+    result = subprocess.run(
+        [
+            _batchwork(),
+            "--registry",
+            str(registry),
+            "--human",
+            "results",
+            *_direct(base_url),
+            "--save",
+        ],
+        cwd=tmp_path,
+        env=_environment(),
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "3 total (partial)" in result.stdout
+    with sqlite3.connect(registry) as connection:
+        assert connection.execute("SELECT total_tokens FROM jobs").fetchone() == (None,)
+
+
+@pytest.mark.parametrize("mode", ["--human", "--json", "--jsonl"])
+def test_results_sum_usage_and_cache_once_in_every_mode(
+    tmp_path: Path,
+    lifecycle_provider: tuple[str, type[_LifecycleHandler]],
+    mode: str,
+) -> None:
+    base_url, handler = lifecycle_provider
+    handler.result_documents = [
+        {
+            "custom_id": str(index),
+            "response": {"status_code": 200, "body": {"usage": usage}},
+        }
+        for index, usage in enumerate(
+            [
+                {"prompt_tokens": 10, "completion_tokens": 4},
+                {"input_tokens": 5, "output_tokens": 2, "total_tokens": 8},
+            ]
+        )
+    ]
+    command = [_batchwork(), "--registry", str(tmp_path / "registry.sqlite3")]
+    for selector in ([*_direct(base_url), "--save", "--name", "nightly"], ["nightly"]):
+        result = subprocess.run(
+            [*command, mode, "results", *selector],
+            cwd=tmp_path,
+            env=_environment(),
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, result.stderr
+        if mode == "--human":
+            assert "15 input · 6 output · 22 total" in result.stdout
+        elif mode == "--json":
+            assert len(json.loads(result.stdout)["results"]) == 2
+        else:
+            assert [json.loads(line)["type"] for line in result.stdout.splitlines()] == [
+                "result",
+                "result",
+            ]
+    listing = subprocess.run(
+        [*command, "--human", "list"],
+        cwd=tmp_path,
+        env={"COLUMNS": "55"},
+        capture_output=True,
+        text=True,
+    )
+    assert listing.returncode == 0, listing.stderr
+    assert "15 input · 6 output · 22 total" in listing.stdout
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX pseudo-terminal behavior")
@@ -1196,6 +1339,7 @@ def test_adoption_alias_collision_preserves_registry_and_returns_direct_recovery
         str(registry),
         "status",
         "openai:batch_123",
+        "--no-profile",
         "--api-key-env",
         "OTHER_OPENAI_KEY",
         "--base-url",

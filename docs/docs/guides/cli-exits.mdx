@@ -1,11 +1,11 @@
 ---
 title: CLI machine errors
-description: "Stable JSON error codes and process exit semantics for automating the batchwork CLI in scripts and coding agents."
+description: "Handle Batchwork CLI failures in a script. Read the exit status and error code on stderr to decide whether to retry or recover a job."
 ---
 
-Use `--json` or `--jsonl` when a script needs a machine-readable error. Errors are written to stderr as a schema-v1 `error` envelope. The complete schema is available at [`/schemas/batchwork-cli-v1.schema.json`](/schemas/batchwork-cli-v1.schema.json).
+Use `--json` or `--jsonl` to get a structured `error` record on stderr. Read stdout separately. A command can return useful results before it fails. See the [version 1 JSON Schema](/schemas/batchwork-cli-v1.schema.json).
 
-`error.code` is the stable remediation key. `error.category` and `error.exit_code` are fixed by that code. `error.message` is for people and may change. `recovery.action` is an extensible advisory string; clients must tolerate unknown values.
+Branch on `error.code`. Each code has a fixed `error.category` and `error.exit_code`. Show `error.message` to the person running the command, since its wording can change. Treat `recovery.action` as a suggestion and handle unfamiliar values.
 
 ## Exit codes
 
@@ -17,7 +17,7 @@ Use `--json` or `--jsonl` when a script needs a machine-readable error. Errors a
 | 4 | `provider_rejection` | Provider rejected a valid request or job reference. |
 | 5 | `provider_availability` | Transport or provider service failure. |
 | 6 | `job_state` | Job state cannot satisfy the requested operation. |
-| 7 | `wait_timeout` | Local wait elapsed; the remote job is unchanged. |
+| 7 | `wait_timeout` | The wait timed out. Check the same job again later. |
 | 8 | `local_state` | Registry or local output failure. |
 | 130 | `interrupted` | Interrupted by SIGINT. |
 | 143 | `terminated` | Terminated by SIGTERM. |
@@ -37,4 +37,4 @@ Use `--json` or `--jsonl` when a script needs a machine-readable error. Errors a
 | `interrupted` | `interrupted` |
 | `terminated` | `terminated` |
 
-Every canonical code has a credential-free fixture at `tests/fixtures/cli-v1/error-<code>.json`. `error.json` remains the representative accepted-submission/local-recording failure sample.
+For examples, look in `tests/fixtures/cli-v1/error-<code>.json`. The sample in `error.json` shows what happens when the provider accepts the job but the CLI can’t save its local record.

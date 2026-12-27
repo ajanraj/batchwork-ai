@@ -1,9 +1,9 @@
 ---
 title: Together AI
-description: "Together AI chat batches in Batchwork with secure presigned JSONL upload, preprocessing, and normalized result collection."
+description: "Submit Together AI chat, transcription and translation batches. Check the file and line limits before you upload."
 ---
 
-Together AI uses a specialized file-backed chat flow. Batchwork initiates an upload, sends JSONL to a validated presigned storage URL, preprocesses the file, then creates the batch.
+Keep each Together batch at or below 50,000 requests and 100 MB per file. Each JSONL line has a 10 MB limit, including the request wrapper and any base64 data. Batchwork checks the encoded bytes before it contacts Together.
 
 ## At a glance
 
@@ -27,38 +27,36 @@ from batchwork import BatchRequest, Batchwork
 async with Batchwork() as client:
     job = await client.batch(
         model="together/meta-llama/Llama-3.3-70B-Instruct-Turbo",
-        requests=[BatchRequest(custom_id="summary", prompt="Summarize this report.")],
+        requests=[BatchRequest(custom_id="summary", prompt="Summarize in five words. The warehouse reopened after two days of repairs.")],
     )
 ```
 
-`togetherai/model` is accepted as an alias for `together/model`.
+The alias `togetherai/model` also works.
 
 ## Lifecycle
 
-1. Requests become body-only JSONL lines: `{custom_id, body}`.
-2. Batchwork initiates `/files` using multipart metadata with purpose `batch-api`, filename `batchwork.jsonl`, and type `jsonl`.
+1. Batchwork writes `custom_id` and `body` on each JSONL line.
+2. It sends the file details to `/files` with purpose `batch-api`, filename `batchwork.jsonl` and type `jsonl`. This first request contains no JSONL data.
 3. Together returns a file ID and presigned storage URL.
-4. Batchwork performs a pinned HTTPS PUT containing the JSONL.
+4. Batchwork uploads the JSONL file to the signed URL with an HTTPS PUT.
 5. `/files/{id}/preprocess` prepares the upload.
 6. `/batches` creates the chat batch with optional metadata.
-7. Output and error files are streamed and normalized.
-
-The JSONL bytes are not sent in the multipart initiation body.
+7. Call `job.results()` to stream the output and error files.
 
 ## Upload security
 
-The presigned URL must use HTTPS, contain no embedded credentials or control characters, and resolve entirely to globally routable addresses. Batchwork validates DNS, pins the connection to approved addresses while preserving Host/SNI, disables redirects, and does not forward provider credentials, injected auth, cookies, or unrelated client headers to the storage host.
+Batchwork checks that the upload URL uses HTTPS, has no embedded credentials or control characters, and resolves only to public addresses. It connects to one of those addresses while preserving the original hostname for TLS and HTTP. It refuses redirects and keeps API credentials, client authentication, cookies and unrelated headers off the storage request.
 
 ## Media
 
-Together chat serialization supports:
+You can include these inputs in a chat request.
 
 - Image URLs and inline images
 - Inline PDF data
 - UTF-8 text-file data
 - Inline WAV and MP3 audio
 
-PDF and audio URLs are not emitted directly; remote sources are generally downloaded and converted to supported inline forms before Together serialization.
+For PDF and audio URLs in chat, Batchwork downloads the content and includes the data in the request. That data counts toward the 10 MB line limit.
 
 ## Audio transcription and translation
 
@@ -76,31 +74,23 @@ job = await client.batch_transcriptions(
 )
 ```
 
-Together audio bodies carry `file` with a hosted `audio_url`, and audio JSONL lines include Together's required `method: "FILE"` marker. `batch_translations` works identically minus `language` (English output only). See [Transcription](/docs/modalities/transcriptions) and [Translation](/docs/modalities/translations).
+For a transcription job, use an `audio_url` Together can fetch. Batchwork sends it as `file` and adds `method: "FILE"` to each line. Call `batch_translations()` to translate speech into English and omit `language`. See [Transcription](/docs/modalities/transcriptions) and [Translation](/docs/modalities/translations).
 
 ## Provider options
 
-Known options rename user, reasoning effort, and text verbosity fields. Other Together provider-option keys, including `strictJsonSchema`, are forwarded unchanged to the wire body, so treat them as trusted provider configuration.
+For chat, omit `--endpoint` or choose `chat-completions`. Batchwork translates `user`, `reasoningEffort` and `textVerbosity` to Together’s field names and sends assistant reasoning as `reasoning_content`. Other provider options, including `strictJsonSchema`, pass through unchanged. Only supply options you trust.
 
-Assistant reasoning is serialized as `reasoning_content`.
+Batchwork reserves `custom_id`, `customId`, `input`, `messages`, `model`, `prompt` and `stream`. Provider options can’t change the request ID, model, endpoint, method, credentials or input, or turn on streaming.
 
-## CLI capability contract
-
-Only `chat-completions` is a valid explicit `--endpoint`. Together is the sole documented request-root passthrough exception: unrecognized exact keys are forwarded unchanged after validation of protected fields. Treat every passthrough value as trusted provider request configuration.
-
-The reserved keys `custom_id`, `customId`, `input`, `messages`, `model`, `prompt`, and `stream` always fail. Provider options cannot change identity, model, endpoint, method, authentication, input ownership, or forced non-streaming behavior. Canonical values collide with passthrough `frequency_penalty`, `max_tokens`, `presence_penalty`, `seed`, `stop`, `temperature`, `tool_choice`, and `top_p`; specifying both fails. Canonical `top_k` is unsupported.
-
-Batch metadata is supported and forwarded. Package hard bounds are 50,000 requests, 20 MiB per serialized request, and 200 MiB aggregate, subject to lower Together/model limits.
+Set each option in one place. Batchwork rejects duplicate settings for `frequency_penalty`, `max_tokens`, `presence_penalty`, `seed`, `stop`, `temperature`, `tool_choice` and `top_p`. It also rejects `top_k`. You can attach metadata to the batch.
 
 ## Results and limitations
 
-Together uses output/error file normalization for text, usage, and item errors. Provider-specific fields remain in `result.response`.
-
-Batchwork does not expose Together embeddings or image-generation output. Audio described above is text-request input, not an audio-generation or transcription batch API.
+Read `result.text`, `result.usage` and `result.error` for each item. Together-specific fields stay in `result.response`. Batchwork supports chat, transcription and translation on Together. For embeddings or generated images, [choose another provider](/docs/providers).
 
 ## Official references
 
-- [Together Batch Inference](https://docs.together.ai/docs/batch-inference)
+- [Together Batch Inference](https://docs.together.ai/docs/inference/batch/overview)
 - [Together vision](https://docs.together.ai/docs/vision-overview)
 
 See [Text and messages](/docs/modalities/text), [Security](/docs/guides/security), and [Results](/docs/guides/results).

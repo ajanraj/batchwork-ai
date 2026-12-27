@@ -1,20 +1,20 @@
 ---
 title: Moderation
-description: "Run batch content moderation through OpenAI omni-moderation and Mistral with Batchwork's normalized flagged/category verdicts."
+description: "Check text with OpenAI or Mistral, add images on OpenAI and read the flags and category scores for each moderation request."
 ---
 
-Moderation batches are supported through OpenAI (`omni-moderation-latest`, text plus `image_urls`) and Mistral (`mistral-moderation-latest`, text only). Pass the model as a `provider/model` string.
+Use Mistral or OpenAI to check text. For images or a mix of text and images, choose OpenAI’s `omni-moderation-latest`.
 
 ## CLI
 
-Use `batchwork submit moderations` to return after registration or `batchwork run moderations` for the complete lifecycle. JSON, JSONL, CSV, and text sources map to `BatchModerationRequest`; each request needs a `value`, `image_urls`, or both.
+For a quick text check, put one comment per line in `values.txt`. Use `run` to wait for the verdicts or `batchwork submit moderations` to check the job later.
 
 ```bash
 batchwork --json run moderations values.txt \
   --model openai/omni-moderation-latest
 ```
 
-CSV columns are `custom_id`, `value`, and `image_url` (at least one of `value`/`image_url` per row). Text input supplies one `value` per line. There are no modality default flags.
+For CSV, include `value`, `image_url` or both on each row. Add `custom_id` to match verdicts to your data. JSON and JSONL use `BatchModerationRequest` fields and take a list of `image_urls`. Supply inputs on each item because moderation has no batch defaults.
 
 ## OpenAI
 
@@ -36,7 +36,7 @@ async with Batchwork() as client:
     verdict = (await job.collect())[0].moderation
 ```
 
-OpenAI text-only requests serialize `input` as the string; requests with `image_urls` serialize `input` as a parts list mixing text and `image_url` entries.
+Batchwork sends a text-only `input` as a string. When you include images, it sends a list of text and `image_url` parts.
 
 ## Mistral
 
@@ -47,7 +47,7 @@ job = await client.batch_moderations(
 )
 ```
 
-Mistral moderation is text-only: `image_urls` are rejected locally before upload. Mistral omits a top-level `flagged` field, so Batchwork computes it as "any category flagged".
+Mistral accepts text only. If you include `image_urls`, Batchwork stops before upload. When Mistral omits the overall verdict, Batchwork sets `flagged` to true if any category was flagged.
 
 ## Result shape
 
@@ -55,10 +55,10 @@ Mistral moderation is text-only: `image_urls` are rejected locally before upload
 result.moderation  # BatchModeration | None
 ```
 
-A `BatchModeration` contains `flagged`, `categories` (`dict[str, bool]`), and `category_scores` (`dict[str, float]`) with provider-native category names.
+Check `flagged` for the overall verdict. Use `categories` for the individual booleans and `category_scores` for the scores. Category names come from the provider, so they can differ between models.
 
 ## Unsupported providers
 
-Anthropic, Azure, Google Gemini, Groq, Together AI, and xAI moderation submissions fail locally.
+Choosing a provider other than OpenAI or Mistral stops the request before upload.
 
 See [Provider overview](/docs/providers) and [Results](/docs/guides/results).
