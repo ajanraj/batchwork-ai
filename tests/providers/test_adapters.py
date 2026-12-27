@@ -343,7 +343,11 @@ def test_openai_result_normalizes_all_current_text_shapes() -> None:
     ] == ["chat", "completion", "response"]
 
 
-def test_openai_result_normalizes_image_data_and_usage() -> None:
+@pytest.mark.parametrize(
+    ("output_format", "media_type"),
+    [("webp", "image/webp"), ("svg", "image/svg+xml"), ("gif", "image/gif")],
+)
+def test_openai_result_normalizes_image_data_and_usage(output_format: str, media_type: str) -> None:
     result = normalize_openai_result(
         {
             "custom_id": "image-1",
@@ -351,7 +355,7 @@ def test_openai_result_normalizes_image_data_and_usage() -> None:
                 "status_code": 200,
                 "body": {
                     "data": [{"b64_json": "aW1n"}],
-                    "output_format": "webp",
+                    "output_format": output_format,
                     "usage": {
                         "input_tokens": 10,
                         "output_tokens": 20,
@@ -364,7 +368,7 @@ def test_openai_result_normalizes_image_data_and_usage() -> None:
 
     assert result.images is not None
     assert result.images[0].data == "aW1n"
-    assert result.images[0].media_type == "image/webp"
+    assert result.images[0].media_type == media_type
     assert result.usage is not None
     assert result.usage.model_dump() == {
         "input_tokens": 10,

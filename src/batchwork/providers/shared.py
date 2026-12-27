@@ -415,7 +415,8 @@ def images_from_body(value: object) -> list[BatchImage] | None:
     raw = value.get("data")
     if not isinstance(raw, Sequence):
         return None
-    media_type = f"image/{value.get('output_format', 'png')}"
+    output_format = value.get("output_format", "png")
+    media_type = "image/svg+xml" if output_format == "svg" else f"image/{output_format}"
     images: list[BatchImage] = []
     for item in raw:
         if not is_string_mapping(item):

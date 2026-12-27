@@ -7,6 +7,7 @@ import mimetypes
 from collections.abc import Mapping, Sequence
 
 from ._serialization import _messages, _provider_options, _source, _wire
+from ._text_validation import _supports_google_tool_context
 from ._typing import is_string_mapping
 from .types import BatchProvider
 
@@ -116,8 +117,7 @@ def _part(
     part: object,
     *,
     assistant: bool,
-    gemini_3: bool,
-    supports_response_parts: bool,
+    tool_context: bool,
 ) -> object | list[object]:
     if isinstance(part, str):
         return {"text": part}
@@ -151,7 +151,7 @@ def _part(
                 "args": part.get("input", {}),
             }
         }
-        fallback = SKIP_THOUGHT_SIGNATURE_VALIDATOR if gemini_3 else None
+        fallback = SKIP_THOUGHT_SIGNATURE_VALIDATOR if tool_context else None
         return _with_signature(converted, part, fallback=fallback)
     if kind == "tool-result":
         name = part.get("tool_name", part.get("toolName"))
@@ -161,7 +161,7 @@ def _part(
                 name,
                 part.get("tool_call_id", part.get("toolCallId")),
                 output.get("value"),
-                supports_parts=supports_response_parts,
+                supports_parts=tool_context,
             )
         if is_string_mapping(output):
             content = (
@@ -190,10 +190,8 @@ def google_messages(
     system = item.get("system")
     if isinstance(system, str):
         system_parts.append({"text": system})
-    normalized_model_id = model_id.lower()
-    gemini_3 = "gemini-3" in normalized_model_id
-    is_gemma = normalized_model_id.startswith("gemma-")
-    supports_response_parts = gemini_3
+    tool_context = _supports_google_tool_context(model_id)
+    is_gemma = model_id.lower().startswith("gemma-")
     for message in _messages(item):
         role = message.get("role")
         if role == "system":
@@ -212,8 +210,7 @@ def google_messages(
             converted = _part(
                 part,
                 assistant=role == "assistant",
-                gemini_3=gemini_3,
-                supports_response_parts=supports_response_parts,
+                tool_context=tool_context,
             )
             parts.extend(converted if isinstance(converted, list) else [converted])
         contents.append(

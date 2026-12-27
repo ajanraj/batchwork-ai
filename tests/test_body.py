@@ -8,6 +8,7 @@ import pytest
 from batchwork.body import (
     build_embedding_bodies,
     build_image_bodies,
+    build_image_edit_bodies,
     build_text_bodies,
     wire_provider,
 )
@@ -617,10 +618,66 @@ def test_anthropic_serializes_tagged_files_and_structured_tool_outputs() -> None
     ]
 
 
-def test_google_preserves_json_and_multimodal_tool_outputs() -> None:
+@pytest.mark.parametrize(
+    "model", ["gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-neon", "gemini-helium"]
+)
+def test_google_search_and_function_tools_survive_batch_preparation(model: str) -> None:
+    search = ProviderDefinedTool(id="google.google_search", name="search")
+    lookup = FunctionTool(name="lookup", input_schema={"type": "object", "properties": {}})
+    file_search = ProviderDefinedTool(
+        id="google.file_search", name="files", args={"fileSearchStoreNames": ["fileSearchStores/a"]}
+    )
+    search_only, files, mixed, selected = build_text_bodies(
+        BatchProvider.GOOGLE,
+        model,
+        [
+            BatchRequest(prompt="Find the venue.", tools=[search]),
+            BatchRequest(prompt="Read the programme.", tools=[file_search]),
+            BatchRequest(prompt="Check availability.", tools=[search, lookup]),
+            BatchRequest(prompt="Look up tickets.", tools=[search, lookup], tool_choice="auto"),
+        ],
+        strict=True,
+    )
+
+    assert search_only.body["tools"] == [{"googleSearch": {}}]
+    assert files.body["tools"] == [{"fileSearch": {"fileSearchStoreNames": ["fileSearchStores/a"]}}]
+    assert "toolConfig" not in search_only.body
+    for item, mode in ((mixed, "VALIDATED"), (selected, "AUTO")):
+        function, native = item.body["tools"]
+        assert function["functionDeclarations"][0]["name"] == "lookup"
+        assert native == {"googleSearch": {}}
+        assert item.body["toolConfig"] == {
+            "functionCallingConfig": {"mode": mode},
+            "includeServerSideToolInvocations": True,
+        }
+
+
+@pytest.mark.parametrize("model", ["gemini-4-neon", "gemini-helium"])
+def test_google_current_models_keep_thinking_and_omit_retired_sampling(model: str) -> None:
+    request = BatchRequest(
+        prompt="Summarize.",
+        temperature=0.2,
+        top_k=1,
+        top_p=0.9,
+        provider_options={"google": {"thinkingConfig": {"thinkingLevel": "high"}}},
+    )
+    (built,) = build_text_bodies(BatchProvider.GOOGLE, model, [request], strict=True)
+    assert built.body["generationConfig"] == {"thinkingConfig": {"thinkingLevel": "high"}}
+    with pytest.raises(BatchworkError, match="cachedContent"):
+        build_text_bodies(
+            BatchProvider.GOOGLE,
+            model,
+            [request],
+            BatchDefaults(provider_options={"google": {"cachedContent": "cachedContents/123"}}),
+            strict=True,
+        )
+
+
+@pytest.mark.parametrize("model", ["gemini-3-pro", "gemini-4-carbon", "gemini-helium"])
+def test_google_preserves_json_and_multimodal_tool_outputs(model: str) -> None:
     built = build_text_bodies(
         BatchProvider.GOOGLE,
-        "gemini-3-pro",
+        model,
         [
             {
                 "messages": [
@@ -928,6 +985,160 @@ def test_gpt_image_accepts_custom_sizes_and_quality(size: str) -> None:
     assert built.body["size"] == size
 
 
+@pytest.mark.parametrize("model", ["gpt-image-2.6-flare", "gpt-image-2.6-sunburst"])
+@pytest.mark.parametrize("edit", [False, True])
+def test_gpt_image_26_formats_on_both_endpoints(model: str, edit: bool) -> None:
+    build = build_image_edit_bodies if edit else build_image_bodies
+    base = {"images": [{"file_id": "file-source"}]} if edit else {}
+    svg = {"model": "gpt-6-luna", "reasoning": {"effort": "low"}}
+    vector, animation = build(
+        BatchProvider.OPENAI,
+        model,
+        [
+            {
+                **base,
+                "prompt": "A simple compass.",
+                "provider_options": {"openai": {"outputFormat": "svg", "svg": svg}},
+            },
+            {
+                **base,
+                "prompt": "Spin the needle.",
+                "size": "512x512",
+                "provider_options": {
+                    "openai": {"outputFormat": "gif", "frameCount": 8, "frameDurationMs": 120}
+                },
+            },
+        ],
+        defaults={"provider_options": {"openai": {"complexity": "low", "quality": "high"}}},
+        strict=True,
+    )
+    assert vector.body["output_format"] == "svg"
+    assert vector.body["svg"] == svg
+    assert animation.body["output_format"] == "gif"
+    assert animation.body["frame_count"] == 8
+    assert animation.body["frame_duration_ms"] == 120
+    for built in (vector, animation):
+        assert built.body["complexity"] == "low"
+        assert built.body["quality"] == "high"
+        assert not {"outputFormat", "frameCount", "frameDurationMs"} & built.body.keys()
+
+
+def test_openai_edit_keeps_native_fields_and_applies_request_overrides() -> None:
+    (built,) = build_image_edit_bodies(
+        BatchProvider.OPENAI,
+        "gpt-image-2.6-flare",
+        [
+            {
+                "prompt": "Turn the dial.",
+                "images": [{"file_id": "file-source"}],
+                "provider_options": {"openai": {"outputFormat": "gif", "frame_count": 6}},
+            }
+        ],
+        defaults={
+            "provider_options": {"openai": {"output_format": "png", "safety_identifier": "user-1"}}
+        },
+        strict=True,
+    )
+    assert built.body["output_format"] == "gif"
+    assert built.body["safety_identifier"] == "user-1"
+    assert built.body["frame_count"] == 6
+
+
+@pytest.mark.parametrize(
+    ("options", "error"),
+    [
+        ({"complexity": "max"}, "complexity"),
+        ({"outputFormat": "svg", "outputCompression": 80}, "outputCompression"),
+        ({"outputFormat": "gif", "background": "transparent"}, "transparent"),
+        ({"outputFormat": "gif", "frameCount": 17}, "frameCount"),
+        ({"outputFormat": "gif", "frameCount": True}, "frameCount"),
+        ({"outputFormat": "gif", "frameDurationMs": 15}, "frameDurationMs"),
+        ({"frameCount": 8}, "frameCount"),
+        ({"frameDurationMs": 100}, "frameDurationMs"),
+        ({"svg": {"model": "gpt-6-luna"}}, "svg"),
+        ({"outputFormat": "svg", "svg": {"model": ""}}, "svg.model"),
+        ({"outputFormat": "svg", "svg": {"model": "x", "reasoning": {"effort": "bad"}}}, "effort"),
+    ],
+)
+def test_gpt_image_26_rejects_invalid_format_settings(
+    options: dict[str, object], error: str
+) -> None:
+    with pytest.raises(BatchworkError, match=error):
+        build_image_bodies(
+            BatchProvider.OPENAI,
+            "gpt-image-2.6-sunburst",
+            [{"prompt": "map", "provider_options": {"openai": options}}],
+            strict=True,
+        )
+
+
+@pytest.mark.parametrize(
+    "options", [{"complexity": "high"}, {"outputFormat": "svg"}, {"outputFormat": "gif"}]
+)
+def test_older_gpt_image_models_reject_26_options(options: dict[str, str]) -> None:
+    with pytest.raises(BatchworkError, match=r"complexity|outputFormat"):
+        build_image_bodies(
+            BatchProvider.OPENAI,
+            "gpt-image-2.5-flare",
+            [{"prompt": "map", "provider_options": {"openai": options}}],
+            strict=True,
+        )
+
+
+@pytest.mark.parametrize(
+    ("options", "error"),
+    [
+        ({"output_format": "svg", "outputFormat": "png"}, "outputFormat"),
+        ({"output_format": "svg", "n": 2}, "outside provider options"),
+        ({"output_format": "gif", "frame_duration_ms": 2010}, "frameDurationMs"),
+        ({"outputFormat": "gif", "partial_images": 1}, "partial images"),
+        ({"output_format": "svg", "prompt_rewriter": True}, "prompt_rewriter"),
+    ],
+)
+def test_openai_edit_validates_native_options(options: dict[str, object], error: str) -> None:
+    with pytest.raises(BatchworkError, match=error):
+        build_image_edit_bodies(
+            BatchProvider.OPENAI,
+            "gpt-image-2.6-flare",
+            [
+                {
+                    "prompt": "Simplify.",
+                    "images": [{"file_id": "file-1"}],
+                    "provider_options": {"openai": options},
+                }
+            ],
+            strict=True,
+        )
+
+
+def test_gpt_image_26_svg_requires_one_result_and_gif_cannot_use_a_mask() -> None:
+    with pytest.raises(BatchworkError, match="n=1"):
+        build_image_bodies(
+            BatchProvider.OPENAI,
+            "gpt-image-2.6-flare",
+            [
+                BatchImageRequest(
+                    prompt="map", n=2, provider_options={"openai": {"outputFormat": "svg"}}
+                )
+            ],
+            strict=True,
+        )
+    with pytest.raises(BatchworkError, match="mask"):
+        build_image_edit_bodies(
+            BatchProvider.OPENAI,
+            "gpt-image-2.6-flare",
+            [
+                {
+                    "prompt": "Wave.",
+                    "images": [{"file_id": "file-1"}],
+                    "mask": {"file_id": "file-2"},
+                    "provider_options": {"openai": {"output_format": "gif"}},
+                }
+            ],
+            strict=True,
+        )
+
+
 @pytest.mark.parametrize("size", ["1535x864", "4096x1536", "3072x768", "640x1008", "3840x2176"])
 def test_gpt_image_rejects_invalid_dimensions(size: str) -> None:
     with pytest.raises(BatchworkError, match="does not support image size"):
@@ -1142,7 +1353,9 @@ def test_provider_specific_text_settings_and_tool_outputs() -> None:
     assert bodies[BatchProvider.XAI].body["input"][-1]["output"] == "plain"
 
 
-@pytest.mark.parametrize("model", ["claude-opus-5-6", "claude-haiku-5-5", "claude-sonnet-5-6"])
+@pytest.mark.parametrize(
+    "model", ["claude-opus-5-6", "claude-haiku-5-5", "claude-sonnet-5-6", "claude-fable-5-2"]
+)
 def test_claude_5_uses_current_max_tokens_and_omits_sampling(model: str) -> None:
     (built,) = build_text_bodies(
         BatchProvider.ANTHROPIC, model, [BatchRequest(prompt="hello", temperature=0.7)]
@@ -1247,16 +1460,17 @@ def test_gpt_6_responses_preserve_reasoning_settings_and_chat_token_limit() -> N
 
 @pytest.mark.parametrize("kind", [ModelKind.CHAT, ModelKind.RESPONSES])
 @pytest.mark.parametrize("strict", [True, False])
-def test_gpt_6_sol_keeps_sampling_with_reasoning_disabled(kind: ModelKind, strict: bool) -> None:
+@pytest.mark.parametrize("model", ["gpt-6-sol", "gpt-6.1-terra"])
+def test_gpt_6_keeps_sampling_with_reasoning_disabled(
+    kind: ModelKind, strict: bool, model: str
+) -> None:
     request = BatchRequest(
         prompt="hello",
         temperature=0.3,
         top_p=0.8,
         provider_options={"openai": {"reasoningEffort": "none"}},
     )
-    (built,) = build_text_bodies(
-        BatchProvider.OPENAI, "gpt-6-sol", [request], kind=kind, strict=strict
-    )
+    (built,) = build_text_bodies(BatchProvider.OPENAI, model, [request], kind=kind, strict=strict)
     assert built.body["temperature"] == 0.3
     assert built.body["top_p"] == 0.8
     if kind is ModelKind.CHAT:
@@ -1266,20 +1480,21 @@ def test_gpt_6_sol_keeps_sampling_with_reasoning_disabled(kind: ModelKind, stric
 
 
 @pytest.mark.parametrize(
-    ("kind", "option", "value"),
+    ("model", "kind", "option", "value"),
     [
-        (ModelKind.CHAT, "reasoningEffort", "max"),
-        (ModelKind.RESPONSES, "reasoningEffort", "none"),
-        (ModelKind.RESPONSES, "reasoningMode", "pro"),
+        ("gpt-6.3-astra", ModelKind.CHAT, "reasoningEffort", "max"),
+        ("gpt-6.3-astra", ModelKind.RESPONSES, "reasoningEffort", "none"),
+        ("gpt-6.3-astra", ModelKind.RESPONSES, "reasoningMode", "pro"),
+        ("gpt-6.2-sol", ModelKind.RESPONSES, "reasoningEffort", "none"),
     ],
 )
-def test_gpt_6_astra_rejects_unsupported_reasoning_settings(
-    kind: ModelKind, option: str, value: str
+def test_gpt_6_rejects_unsupported_reasoning_settings(
+    model: str, kind: ModelKind, option: str, value: str
 ) -> None:
     with pytest.raises(BatchworkError, match=option):
         build_text_bodies(
             BatchProvider.OPENAI,
-            "gpt-6.3-astra",
+            model,
             [BatchRequest(prompt="hi", provider_options={"openai": {option: value}})],
             kind=kind,
             strict=True,

@@ -1,3 +1,5 @@
+import pytest
+
 from batchwork._google_schema import google_openapi_schema
 from batchwork._google_serialization import (
     SKIP_THOUGHT_SIGNATURE_VALIDATOR,
@@ -33,7 +35,8 @@ def test_google_system_messages_preserve_order_and_gemma_prefixes_them() -> None
     ]
 
 
-def test_google_preserves_thought_signatures_on_continuation_parts() -> None:
+@pytest.mark.parametrize("model", ["gemini-3-pro", "gemini-4-neon", "gemini-helium"])
+def test_google_preserves_thought_signatures_on_continuation_parts(model: str) -> None:
     contents, system_instruction = google_messages(
         {
             "messages": [
@@ -69,7 +72,7 @@ def test_google_preserves_thought_signatures_on_continuation_parts() -> None:
                 }
             ]
         },
-        "gemini-3-pro",
+        model,
     )
 
     assert system_instruction is None

@@ -26,8 +26,10 @@ from ._serialization import (
     _xai_responses_input,
 )
 from ._text_validation import (
+    _is_gemini_4_or_helium,
     _openai_reasoning_enabled,
     _openai_supports_non_reasoning,
+    _supports_google_tool_context,
     _validate_text_preflight,
 )
 from ._typing import is_string_mapping
@@ -700,15 +702,14 @@ def _text_body(
         contents, system = google_messages(item, model_id)
         generation_config: dict[str, object] = {}
         settings = {
-            "temperature": "temperature",
-            "top_p": "topP",
-            "top_k": "topK",
             "max_output_tokens": "maxOutputTokens",
             "stop_sequences": "stopSequences",
             "seed": "seed",
             "presence_penalty": "presencePenalty",
             "frequency_penalty": "frequencyPenalty",
         }
+        if not _is_gemini_4_or_helium(model_id):
+            settings.update(temperature="temperature", top_p="topP", top_k="topK")
         for source, target in settings.items():
             value = _value(
                 item,
@@ -751,9 +752,9 @@ def _text_body(
                     declarations.append(declaration)
                 else:
                     native_tools.append(tool)
-            mixed_tools = bool(declarations and native_tools)
-            if mixed_tools and "gemini-3" not in model_id:
+            if native_tools and not _supports_google_tool_context(model_id):
                 declarations = []
+            mixed_tools = bool(declarations and native_tools)
             if declarations:
                 native_tools.insert(0, {"functionDeclarations": declarations})
             if native_tools:
@@ -770,13 +771,9 @@ def _text_body(
                     tool_config.update({"mode": "ANY", "allowedFunctionNames": [name]})
             body["toolConfig"] = {
                 "functionCallingConfig": tool_config,
-                **(
-                    {"includeServerSideToolInvocations": True}
-                    if mixed_tools and "gemini-3" in model_id
-                    else {}
-                ),
+                **({"includeServerSideToolInvocations": True} if mixed_tools else {}),
             }
-        elif mixed_tools and "gemini-3" in model_id:
+        elif mixed_tools:
             body["toolConfig"] = {
                 "functionCallingConfig": {"mode": "VALIDATED"},
                 "includeServerSideToolInvocations": True,
@@ -1195,6 +1192,8 @@ def build_image_bodies(
     *,
     strict: bool = False,
 ) -> list[BuiltRequest]:
+    from .providers._image import OPENAI_IMAGE_OPTIONS, validate_image_preflight
+
     if provider not in _IMAGE_PROVIDERS:
         raise UnsupportedProviderError(
             provider.value,
@@ -1211,8 +1210,6 @@ def build_image_bodies(
             raise BatchworkError("batchwork: image request prompt must be a string.")
         options = _provider_options(item, provider)
         if strict:
-            from .providers._image import validate_image_preflight
-
             validate_image_preflight(provider, model_id, item, options)
         if provider == BatchProvider.GOOGLE:
             n = item.get("n", 1)
@@ -1251,17 +1248,7 @@ def build_image_bodies(
             size = item.get("size")
             if size is not None:
                 body["size"] = size
-            for source, target in (
-                ("quality", "quality"),
-                ("style", "style"),
-                ("background", "background"),
-                ("moderation", "moderation"),
-                ("outputFormat", "output_format"),
-                ("outputCompression", "output_compression"),
-                ("user", "user"),
-            ):
-                if options.get(source) is not None:
-                    body[target] = options[source]
+            body.update(_mapped_options(options, OPENAI_IMAGE_OPTIONS))
             if not model_id.startswith(
                 (
                     "chatgpt-image-",
@@ -1327,13 +1314,26 @@ _VIDEO_OPTION_KEYS = frozenset(
 
 
 def _merge_item(
-    base: Mapping[str, object], request: Mapping[str, object], provider: BatchProvider
+    base: Mapping[str, object],
+    request: Mapping[str, object],
+    provider: BatchProvider,
+    *,
+    option_aliases: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     item = {**base, **{key: value for key, value in request.items() if value is not None}}
-    merged_options = {
-        **_provider_options(base, provider),
-        **_provider_options(request, provider),
-    }
+    defaults = _provider_options(base, provider)
+    overrides = _provider_options(request, provider)
+    if option_aliases:
+        # Resolve aliases before merging so request options always override defaults.
+        for options in (defaults, overrides):
+            for alias, key in option_aliases.items():
+                if alias in options:
+                    if key in options:
+                        raise _OptionConflictError(
+                            f'batchwork: specify either "{alias}" or "{key}" in provider options.'
+                        )
+                    options[key] = options.pop(alias)
+    merged_options = {**defaults, **overrides}
     if merged_options:
         item.pop("providerOptions", None)
         item["provider_options"] = {provider.value: merged_options}
@@ -1376,6 +1376,12 @@ def build_image_edit_bodies(
     *,
     strict: bool = False,
 ) -> list[BuiltRequest]:
+    from .providers._image import (
+        OPENAI_EDIT_ALIASES,
+        OPENAI_IMAGE_OPTIONS,
+        validate_openai_edit_preflight,
+    )
+
     if provider not in _IMAGE_EDIT_PROVIDERS:
         raise UnsupportedProviderError(
             provider.value,
@@ -1385,8 +1391,9 @@ def build_image_edit_bodies(
     validate_request_count(requests, limits)
     base = _mapping(defaults)
     built: list[BuiltRequest] = []
+    aliases = OPENAI_EDIT_ALIASES if provider is BatchProvider.OPENAI else None
     for custom_id, request in _assigned(requests):
-        item = _merge_item(base, request, provider)
+        item = _merge_item(base, request, provider, option_aliases=aliases)
         options = _strict_options(item, provider) if strict else _provider_options(item, provider)
         prompt = item.get("prompt")
         if not isinstance(prompt, str):
@@ -1402,9 +1409,8 @@ def build_image_edit_bodies(
         images = [_image_ref(ref, provider) for ref in raw_images]
         if provider is BatchProvider.OPENAI:
             if strict:
-                from .providers._image import validate_openai_size
-
-                validate_openai_size(model_id, size)
+                validate_openai_edit_preflight(model_id, item, options)
+            options = {OPENAI_IMAGE_OPTIONS.get(key, key): value for key, value in options.items()}
             body: dict[str, object] = {
                 "images": images,
                 "model": model_id,
