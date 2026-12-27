@@ -196,6 +196,62 @@ def test_submit_image_edits_emits_registered_job_and_edit_endpoint(
     assert lines[0]["body"]["images"] == [{"image_url": "https://example.com/a.png"}]
 
 
+@pytest.mark.parametrize(
+    ("extra", "endpoint", "content_key"),
+    [
+        ([], "/v1/responses", "input"),
+        (["--endpoint", "chat-completions"], "/v1/chat/completions", "messages"),
+    ],
+)
+def test_xai_text_defaults_to_responses_and_allows_chat(
+    tmp_path: Path,
+    fake_batch: tuple[str, list[tuple[str, str, dict[str, str], bytes]]],
+    extra: list[str],
+    endpoint: str,
+    content_key: str,
+) -> None:
+    base_url, requests = fake_batch
+    _FakeBatchHandler.create_response = {
+        "batch_id": "batch_123",
+        "state": {"num_requests": 1, "num_pending": 1},
+    }
+    result = _submit(
+        tmp_path,
+        base_url,
+        "text",
+        '{"prompt":"hello"}\n',
+        model="xai/grok-4.3",
+        extra=[*extra, "--provider-options", '{"topLogprobs":2}'],
+    )
+    assert result.exit_code == 0, result.stderr
+    (line,) = _upload_lines(requests)
+    assert line["url"] == endpoint
+    assert line["body"][content_key][0]["role"] == "user"
+    assert line["body"]["top_logprobs"] == 2
+
+
+def test_xai_edit_upload_uses_the_stored_image(
+    tmp_path: Path,
+    fake_batch: tuple[str, list[tuple[str, str, dict[str, str], bytes]]],
+) -> None:
+    base_url, requests = fake_batch
+    _FakeBatchHandler.create_response = {
+        "batch_id": "batch_123",
+        "state": {"num_requests": 1, "num_pending": 1},
+    }
+    result = _submit(
+        tmp_path,
+        base_url,
+        "image-edits",
+        '{"prompt":"make it blue","images":[{"file_id":"file_photo"}]}\n',
+        model="xai/grok-imagine-image-2.0",
+    )
+    assert result.exit_code == 0, result.stderr
+    (line,) = _upload_lines(requests)
+    assert line["url"] == "/v1/images/edits"
+    assert line["body"]["image"] == {"file_id": "file_photo"}
+
+
 def test_run_image_edits_streams_normalized_images(
     tmp_path: Path,
     fake_batch: tuple[str, list[tuple[str, str, dict[str, str], bytes]]],
@@ -486,6 +542,44 @@ def test_submit_text_azure_uses_api_key_and_chat_completions_endpoint(
     assert "Authorization" not in upload_headers
     create = next(body for _, path, _, body in provider_requests if path == "/v1/batches")
     assert json.loads(create)["endpoint"] == "/v1/chat/completions"
+
+
+def test_azure_responses_preserves_cli_options_and_resource_key_alias(
+    tmp_path: Path,
+    fake_batch: tuple[str, list[tuple[str, str, dict[str, str], bytes]]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base_url, requests = fake_batch
+    source = tmp_path / "azure.jsonl"
+    source.write_text('{"prompt":"hello"}\n')
+    monkeypatch.delenv("AZURE_API_KEY", raising=False)
+    result = CliRunner().invoke(
+        cli,
+        [
+            "--json",
+            "--registry",
+            str(tmp_path / "registry.sqlite3"),
+            "submit",
+            "text",
+            str(source),
+            "--model",
+            "azure/my-deployment",
+            "--base-url",
+            base_url,
+            "--endpoint",
+            "responses",
+            "--provider-options",
+            '{"instructions":"Keep it short."}',
+        ],
+        env={"AZURE_OPENAI_API_KEY": "test-fallback"},
+    )
+
+    assert result.exit_code == 0, result.stderr
+    upload, create = requests
+    assert upload[2]["api-key"] == "test-fallback"
+    assert b'"url":"/v1/responses"' in upload[3]
+    assert b'"instructions":"Keep it short."' in upload[3]
+    assert json.loads(create[3])["endpoint"] == "/v1/chat/completions"
 
 
 def test_output_dir_rejects_direct_non_image_job(

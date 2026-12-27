@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal
 
 import click
 from pydantic import TypeAdapter, ValidationError
@@ -28,6 +28,7 @@ from batchwork.body import (
     build_translation_bodies,
     build_video_bodies,
     validate_request_count,
+    wire_provider,
 )
 from batchwork.client import Batchwork
 from batchwork.errors import (
@@ -41,6 +42,8 @@ from batchwork.errors import (
 from batchwork.job import BatchJob
 from batchwork.media import DefaultMediaResolver
 from batchwork.providers._capabilities import supports_batch_metadata
+from batchwork.providers._environment import BASE_URL_ENV, api_key_variable
+from batchwork.providers.azure import has_caller_auth, resource_endpoint
 from batchwork.types import (
     BatchDefaults,
     BatchEmbeddingDefaults,
@@ -52,14 +55,13 @@ from batchwork.types import (
     BatchTranslationDefaults,
     BatchVideoDefaults,
     JsonValue,
+    LiteralToolChoice,
     ModelSpec,
     ProviderOptions,
     resolve_model,
 )
 
 from ._config import (
-    API_KEY_ENV,
-    BASE_URL_ENV,
     ENVIRONMENT_NAME,
     SENSITIVE_HEADERS,
     ConfigError,
@@ -109,7 +111,7 @@ _active_submission_context: FailureContext | None = None
 
 @dataclass(frozen=True, slots=True)
 class ResolvedRoute:
-    api_key: str
+    api_key: str | None
     base_url: str | None
     headers: dict[str, str]
     registry: RegistryRoute
@@ -144,7 +146,7 @@ class SubmitTextOptions:
     frequency_penalty: float | None
     presence_penalty: float | None
     stop: Sequence[str]
-    tool_choice: str | None
+    tool_choice: LiteralToolChoice | None
     endpoint: str | None
 
 
@@ -374,15 +376,8 @@ def resolve_route_descriptor(
     profile: ProviderConfig | None = None,
 ) -> RegistryRoute:
     selected_key_env = (
-        api_key_env or (profile.api_key_env if profile else None) or API_KEY_ENV[provider]
+        api_key_env or (profile.api_key_env if profile else None) or api_key_variable(provider)
     )
-    if (
-        provider is BatchProvider.GOOGLE
-        and api_key_env is None
-        and not (profile and profile.api_key_env)
-    ):
-        if not os.environ.get(selected_key_env) and os.environ.get("GEMINI_API_KEY"):
-            selected_key_env = "GEMINI_API_KEY"
     selected_base_url = (
         base_url
         if base_url is not None
@@ -391,6 +386,12 @@ def resolve_route_descriptor(
         else os.environ.get(BASE_URL_ENV[provider])
     )
     normalized_base_url = _normalized_base_url(selected_base_url)
+    if provider is BatchProvider.AZURE and normalized_base_url is None:
+        # Bind the record to the resource used at submission, even if the environment changes.
+        try:
+            normalized_base_url = resource_endpoint()
+        except BatchworkError as error:
+            raise ConfigError(str(error)) from error
     literal_headers = dict(profile.headers) if profile else {}
     header_variables = dict(profile.header_env) if profile else {}
     command_headers = _key_value(header, "--header")
@@ -449,10 +450,14 @@ def _resolve_route(
 
 def resolve_registered_route(provider: BatchProvider, route: RegistryRoute) -> ResolvedRoute:
     base_url = normalize_base_url(route.base_url, "registered base URL")
-    api_key = _environment_value(route.api_key_env, "API key")
     resolved_headers = dict(route.headers)
     for name, variable in route.header_env.items():
         resolved_headers[name] = _environment_value(variable, f'Header "{name}"')
+    api_key = (
+        None
+        if provider is BatchProvider.AZURE and has_caller_auth(resolved_headers)
+        else _environment_value(route.api_key_env, "API key")
+    )
     return ResolvedRoute(api_key, base_url, resolved_headers, route)
 
 
@@ -499,7 +504,7 @@ def _provider_options(
     else:
         return None
     selected = _parse_json_object(document, "Provider options")
-    return {provider.value: selected}
+    return {wire_provider(provider).value: selected}
 
 
 def _metadata(values: Sequence[str]) -> dict[str, str] | None:
@@ -516,7 +521,7 @@ def _model_spec(model: str, endpoint: str | None) -> ModelSpec:
     if endpoint is None:
         return resolved
     try:
-        kind = _text_endpoint_kind(resolved.provider, endpoint)
+        kind = _text_endpoint_kind(wire_provider(resolved.provider), endpoint)
     except _UnsupportedSettingError as error:
         raise CliUsageError(
             str(error),
@@ -537,7 +542,7 @@ def _defaults(
     frequency_penalty: float | None,
     presence_penalty: float | None,
     stop: Sequence[str],
-    tool_choice: str | None,
+    tool_choice: LiteralToolChoice | None,
 ) -> BatchDefaults:
     try:
         return BatchDefaults(
@@ -1012,7 +1017,7 @@ def _timestamp_granularities(values: Sequence[str]) -> list[Literal["segment", "
     for value in values:
         if value not in {"segment", "word"}:
             raise _usage('--timestamp-granularity must be "segment" or "word".')
-        granularities.append(cast("Literal['segment', 'word']", value))
+        granularities.append(value)
     return granularities
 
 

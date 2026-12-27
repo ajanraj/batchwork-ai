@@ -31,7 +31,16 @@ class LiveCase:
 CASES = [
     *(
         LiveCase(provider, "text")
-        for provider in ("anthropic", "google", "groq", "mistral", "openai", "together", "xai")
+        for provider in (
+            "anthropic",
+            "azure",
+            "google",
+            "groq",
+            "mistral",
+            "openai",
+            "together",
+            "xai",
+        )
     ),
     *(LiveCase(provider, "embeddings") for provider in ("google", "mistral", "openai")),
     *(LiveCase(provider, "images") for provider in ("google", "openai", "xai")),
@@ -47,7 +56,9 @@ async def test_live_provider_modality(case: LiveCase) -> None:
     model_id = os.getenv(case.model_env)
     if not model_id:
         pytest.skip(f"set {case.model_env}")
-    model = model_id if "/" in model_id else f"{case.provider}/{model_id}"
+    # IDs like openai/gpt-oss-20b are Groq model names, even with the slash.
+    prefix = f"{case.provider}/"
+    model = prefix + model_id.removeprefix(prefix)
 
     async with Batchwork() as client:
         if case.modality == "text":

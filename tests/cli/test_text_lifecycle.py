@@ -24,7 +24,7 @@ if os.name != "nt":
 class _LifecycleHandler(BaseHTTPRequestHandler):
     requests: ClassVar[list[tuple[str, str]]] = []
     statuses: ClassVar[list[str]] = []
-    batch_usage: ClassVar[dict[str, object] | None] = None
+    batch_usage: ClassVar[list[dict[str, object] | None]] = [None]
     result_documents: ClassVar[list[dict[str, object]]] = []
     result_gate: ClassVar[threading.Event | None] = None
     result_status: ClassVar[int] = 200
@@ -86,6 +86,7 @@ class _LifecycleHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             status = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+            usage = self.batch_usage.pop(0) if len(self.batch_usage) > 1 else self.batch_usage[0]
             terminal = status in {"completed", "failed", "expired", "cancelled"}
             total = len(self.result_documents)
             self._json(
@@ -98,7 +99,7 @@ class _LifecycleHandler(BaseHTTPRequestHandler):
                         "failed": total if status == "failed" else 0,
                     },
                     **({"output_file_id": "file-output"} if terminal else {}),
-                    **({"usage": self.batch_usage} if self.batch_usage is not None else {}),
+                    **({"usage": usage} if usage is not None else {}),
                 }
             )
         elif self.path == "/v1/files/file-output/content":
@@ -132,7 +133,7 @@ class _LifecycleHandler(BaseHTTPRequestHandler):
 def lifecycle_provider() -> tuple[str, type[_LifecycleHandler]]:
     _LifecycleHandler.requests = []
     _LifecycleHandler.statuses = ["completed"]
-    _LifecycleHandler.batch_usage = None
+    _LifecycleHandler.batch_usage = [None]
     _LifecycleHandler.result_documents = [
         {
             "custom_id": "request-0",
@@ -317,7 +318,8 @@ def test_installed_creation_and_lifecycle_commands_use_human_terminal_output(
         assert stderr == ""
 
     handler.statuses = ["in_progress", "completed", "completed"]
-    handler.batch_usage = {"input_tokens": 12, "output_tokens": 0, "total_tokens": 12}
+    # The batch total can arrive on the results refresh after wait has completed.
+    handler.batch_usage = [None, None, {"input_tokens": 12, "output_tokens": 0, "total_tokens": 12}]
     handler.result_documents = [
         {
             "custom_id": "request-0",
@@ -354,13 +356,15 @@ def test_batch_tokens_survive_refresh_and_are_listed_offline(
     lifecycle_provider: tuple[str, type[_LifecycleHandler]],
 ) -> None:
     base_url, handler = lifecycle_provider
-    handler.batch_usage = {
-        "input_tokens": 1200,
-        "output_tokens": 30,
-        "total_tokens": 1240,
-        "input_tokens_details": {"cached_tokens": 500},
-        "private": "never persisted",
-    }
+    handler.batch_usage = [
+        {
+            "input_tokens": 1200,
+            "output_tokens": 30,
+            "total_tokens": 1240,
+            "input_tokens_details": {"cached_tokens": 500},
+            "private": "never persisted",
+        }
+    ]
     registry = tmp_path / "registry.sqlite3"
     command = [_batchwork(), "--registry", str(registry)]
 
@@ -376,7 +380,7 @@ def test_batch_tokens_survive_refresh_and_are_listed_offline(
     saved = invoke("--human", "status", *_direct(base_url), "--save", "--name", "nightly")
     assert tokens in saved and "never persisted" not in saved
     assert tokens in invoke("--human", "wait", "nightly")
-    handler.batch_usage = None
+    handler.batch_usage = [None]
     handler.result_documents = [
         {
             "custom_id": "request-0",

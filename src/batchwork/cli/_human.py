@@ -282,10 +282,9 @@ def human_results(
         *result.resolved.route.headers,
         *result.resolved.route.registry.header_env,
     )
-    sensitive_values = (
-        result.resolved.route.api_key,
-        *result.resolved.route.headers.values(),
-    )
+    sensitive_values = list(result.resolved.route.headers.values())
+    if result.resolved.route.api_key is not None:
+        sensitive_values.append(result.resolved.route.api_key)
 
     lines = [heading, f"Job: {result.resolved.machine_job}", ""]
     truncated = False

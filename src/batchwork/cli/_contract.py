@@ -32,6 +32,7 @@ from batchwork.types import (
     BatchSnapshot,
     BatchStatus,
     BatchTranscriptionSegment,
+    BatchUsage,
     BatchVideo,
 )
 
@@ -574,7 +575,7 @@ def _foundation_envelopes() -> dict[str, Envelope]:
         provider_reference="openai:batch_example",
         routing_fingerprint=fingerprint,
         modality="images",
-        model="openai/gpt-image-1",
+        model="openai/gpt-image-2.6-flare",
         status=BatchStatus.COMPLETED,
         request_counts=counts,
         registered_at=timestamp,
@@ -596,6 +597,7 @@ def _foundation_envelopes() -> dict[str, Envelope]:
         custom_id="request-0",
         status=BatchResultStatus.SUCCEEDED,
         images=[BatchImage(url="https://example.com/image.png")],
+        usage=BatchUsage(input_tokens=28, output_tokens=960, total_tokens=988),
         response={"providerField": "preserved"},
     )
     image_sha = "2" * 64
@@ -631,7 +633,7 @@ def _foundation_envelopes() -> dict[str, Envelope]:
         provider_reference="xai:batch_xai_videos",
         routing_fingerprint="3" * 64,
         modality="videos",
-        model="xai/grok-imagine-video",
+        model="xai/grok-imagine-video-1.5",
         status=BatchStatus.COMPLETED,
         request_counts=counts,
         registered_at=timestamp,
@@ -734,7 +736,7 @@ def _foundation_envelopes() -> dict[str, Envelope]:
         "config_view.json": ConfigViewEnvelope(
             path="/home/example/.config/batchwork/config.toml",
             profile="work",
-            models={"text": "openai/gpt-5.6-sol"},
+            models={"text": "openai/gpt-6-luna"},
             providers={
                 "openai": ConfigProviderView(
                     api_key_env="WORK_OPENAI_API_KEY",
@@ -800,17 +802,19 @@ def reference_document() -> str:
     lines = [
         "---",
         "title: CLI machine schema",
-        'description: "Generated schema-v1 envelopes and credential-free examples for '
-        'machine-readable batchwork CLI stdout and stderr."',
+        'description: "Validate Batchwork CLI output against the version 1 JSON Schema. '
+        'See JSON and JSONL examples for each success record and error code."',
         "---",
         "",
-        "This page is generated from Batchwork's typed machine-output models. "
-        "Do not edit it by hand. The normative JSON Schema is available at "
-        "[`/schemas/batchwork-cli-v1.schema.json`](/schemas/batchwork-cli-v1.schema.json).",
+        "Use the [version 1 JSON Schema](/schemas/batchwork-cli-v1.schema.json) to validate "
+        "CLI output. Batchwork generates these examples from the same models as the CLI.",
         "",
-        "Every machine record uses `schema_version: 1` and a discriminating `type`. "
-        "Consumers must reject unknown schema versions, may ignore additive fields, and "
-        "must read primary data from stdout and the single structured error from stderr.",
+        "Read results from stdout and errors from stderr. Check `schema_version` before "
+        "using `type` to choose a parser. Reject unknown versions. Within version 1, "
+        "you can ignore new fields you don't use.",
+        "",
+        "If you track token counts, read the optional `usage` on each result. A missing "
+        "count means the provider didn't report it. A reported zero is a real count.",
         "",
         "## Successful envelopes",
         "",
@@ -818,13 +822,17 @@ def reference_document() -> str:
     for name in foundation_names:
         if name == "error.json":
             continue
-        document = json.dumps(json.loads(fixtures[name]), ensure_ascii=False, indent=2)
-        envelope_type = json.loads(fixtures[name])["type"]
+        record = json.loads(fixtures[name])
+        document = json.dumps(record, ensure_ascii=False, indent=2)
+        heading = f"`{record['type']}`"
+        if record["type"] in {"job", "result"}:
+            subject = name.removesuffix(".json").partition("_")[2] or "images"
+            heading += " for " + ("Azure OpenAI text" if subject == "azure" else subject)
         lines.extend(
             [
-                f"### `{envelope_type}`",
+                f"### {heading}",
                 "",
-                f"Credential-free fixture: `tests/fixtures/cli-v1/{name}`.",
+                f"See `tests/fixtures/cli-v1/{name}`.",
                 "",
                 "{/* prettier-ignore */}",
                 "```json",
@@ -837,13 +845,13 @@ def reference_document() -> str:
         [
             "## Error envelope",
             "",
-            "Expected machine failures write exactly one `error` envelope to stderr. "
-            "`error.code` is the stable recovery key; `message` is explanatory text.",
+            "When a command fails, the CLI writes one `error` record to stderr. "
+            "Use `error.code` to decide what to do next. The wording of `message` can change.",
             "",
             "### Accepted but not recorded",
             "",
-            "This representative fixture preserves direct provider identity after remote "
-            "acceptance and local registry failure.",
+            "Here the provider accepted a job, but the CLI couldn't save it locally. "
+            "Keep the provider reference in `error.job` and use it to resume.",
             "",
             "{/* prettier-ignore */}",
             "```json",
@@ -852,8 +860,7 @@ def reference_document() -> str:
             "",
             "## Error-code examples",
             "",
-            "Each stable error code below has its own credential-free fixture generated from "
-            "the same typed catalog.",
+            "Each example corresponds to a [stable error code](/docs/guides/cli-exits).",
             "",
         ]
     )

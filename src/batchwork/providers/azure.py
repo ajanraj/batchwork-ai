@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
@@ -13,6 +14,7 @@ from batchwork.errors import BatchworkError
 from batchwork.types import BatchProvider, ProviderCredentials
 
 from .openai_compatible import OpenAICompatibleAdapter
+from .shared import api_key
 
 
 def _is_azure_host(value: str) -> bool:
@@ -20,12 +22,19 @@ def _is_azure_host(value: str) -> bool:
     return hostname is not None and hostname.endswith(".openai.azure.com")
 
 
+def resource_endpoint() -> str | None:
+    resource = os.getenv("AZURE_RESOURCE_NAME")
+    if not resource:
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", resource):
+        raise BatchworkError(
+            "AZURE_RESOURCE_NAME must be a resource name. Set AZURE_BASE_URL for a full URL."
+        )
+    return f"https://{resource}.openai.azure.com/openai/v1"
+
+
 def _resolve_base_url(credentials: ProviderCredentials) -> str:
-    configured = credentials.base_url
-    if configured is None:
-        resource = os.getenv("AZURE_RESOURCE_NAME")
-        if resource:
-            configured = f"https://{resource}.openai.azure.com/openai"
+    configured = credentials.base_url or resource_endpoint()
     if configured is None:
         raise BatchworkError(
             "batchwork: missing Azure OpenAI resource. Set AZURE_RESOURCE_NAME or pass `base_url`."
@@ -42,21 +51,16 @@ def _resolve_base_url(credentials: ProviderCredentials) -> str:
     return f"{normalized}/openai/v1"
 
 
-def _has_caller_auth(headers: Mapping[str, str]) -> bool:
+def has_caller_auth(headers: Mapping[str, str]) -> bool:
     return any(name.lower() in {"api-key", "authorization"} for name in headers)
 
 
 def _auth_headers(credentials: ProviderCredentials) -> Mapping[str, str]:
     if credentials.api_key:
         return {"api-key": credentials.api_key}
-    if _has_caller_auth(credentials.headers):
+    if has_caller_auth(credentials.headers):
         return {}
-    key = os.getenv("AZURE_API_KEY") or os.getenv("AZURE_OPENAI_API_KEY")
-    if key:
-        return {"api-key": key}
-    raise BatchworkError(
-        "batchwork: missing Azure OpenAI API key. Set AZURE_API_KEY or pass `api_key`."
-    )
+    return {"api-key": api_key(credentials, BatchProvider.AZURE, "Azure OpenAI")}
 
 
 def azure_adapter(http_client: httpx.AsyncClient | None) -> OpenAICompatibleAdapter:
@@ -64,7 +68,6 @@ def azure_adapter(http_client: httpx.AsyncClient | None) -> OpenAICompatibleAdap
         BatchProvider.AZURE,
         http_client=http_client,
         default_base_url=None,
-        env_var="AZURE_API_KEY",
         label="Azure OpenAI",
         auth_headers=_auth_headers,
         resolve_base_url=_resolve_base_url,

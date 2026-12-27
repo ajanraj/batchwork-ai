@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
@@ -31,6 +31,7 @@ from batchwork.types import (
     BatchImage,
     BatchLimits,
     BatchModeration,
+    BatchProvider,
     BatchResult,
     BatchStatus,
     BatchTranscriptionSegment,
@@ -38,19 +39,17 @@ from batchwork.types import (
     ProviderCredentials,
 )
 
+from ._environment import API_KEY_NAMES, api_key_variable
 
-def api_key(credentials: ProviderCredentials, env_vars: Sequence[str], label: str) -> str:
+
+def api_key(credentials: ProviderCredentials, provider: BatchProvider, label: str) -> str:
     if credentials.api_key:
         return credentials.api_key
-    for name in env_vars:
-        value = os.getenv(name)
-        if value:
-            return value
-    joined = " (or ".join(env_vars)
-    suffix = ")" if len(env_vars) > 1 else ""
-    raise BatchworkError(
-        f"batchwork: missing {label} API key. Set {joined}{suffix} or pass `api_key`."
-    )
+    value = os.getenv(api_key_variable(provider))
+    if value:
+        return value
+    names = " or ".join(API_KEY_NAMES[provider])
+    raise BatchworkError(f"batchwork: missing {label} API key. Set {names} or pass `api_key`.")
 
 
 def base_url(credentials: ProviderCredentials, default: str) -> str:
@@ -94,14 +93,24 @@ def encode_jsonl(
     items: Sequence[Mapping[str, object]],
     limits: BatchLimits | None,
     *,
+    max_line_bytes: int | None = None,
     validate_upload: Callable[[int], None] | None = None,
 ) -> bytes:
     maximum = max_upload_bytes(limits)
     payload = bytearray()
     try:
-        for item in items:
+        for number, item in enumerate(items, 1):
             remaining = maximum - len(payload)
-            encoded = encode_bounded_json(item, remaining)
+            line_limit = remaining if max_line_bytes is None else min(remaining, max_line_bytes)
+            try:
+                encoded = encode_bounded_json(item, line_limit)
+            except JsonSizeExceeded as error:
+                if line_limit < remaining:
+                    raise _LimitExceededError(
+                        f"batchwork: JSONL line {number} exceeds the {line_limit} byte limit. "
+                        "Shorten the request before submitting."
+                    ) from error
+                raise
             if len(encoded) + 1 > remaining:
                 raise JsonSizeExceeded(maximum, len(encoded) + 1)
             payload.extend(encoded)
@@ -219,7 +228,7 @@ async def stream_request(
     url: str,
     *,
     headers: Mapping[str, str] | None = None,
-) -> AsyncIterator[httpx.Response]:
+) -> AsyncGenerator[httpx.Response, None]:
     try:
         if client is None:
             async with httpx.AsyncClient() as owned:

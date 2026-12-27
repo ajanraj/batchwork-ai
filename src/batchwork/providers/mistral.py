@@ -55,7 +55,7 @@ class MistralAdapter:
         return base_url(credentials, "https://api.mistral.ai/v1")
 
     def _headers(self, credentials: ProviderCredentials) -> dict[str, str]:
-        key = api_key(credentials, ["MISTRAL_API_KEY"], "Mistral")
+        key = api_key(credentials, self.id, "Mistral")
         return merge_headers({"Authorization": f"Bearer {key}"}, credentials)
 
     def _snapshot(self, raw: Mapping[str, object], failure: ProviderFailure) -> BatchSnapshot:

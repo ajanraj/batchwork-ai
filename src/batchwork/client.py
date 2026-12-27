@@ -27,7 +27,9 @@ from .errors import BatchClosedError, BatchworkError, _LimitExceededError
 from .job import BatchJob
 from .media import DefaultMediaResolver, MediaResolver, MediaSource, ResolvedMedia
 from .providers._capabilities import validate_batch_metadata
+from .providers._environment import BASE_URL_ENV, api_key_variable
 from .providers.adapter import BatchAdapter
+from .providers.azure import has_caller_auth
 from .types import (
     AssistantMessage,
     BatchDefaults,
@@ -70,17 +72,6 @@ from .types import (
     resolve_model,
 )
 
-_API_KEY_ENV = {
-    BatchProvider.ANTHROPIC: "ANTHROPIC_API_KEY",
-    BatchProvider.AZURE: "AZURE_API_KEY",
-    BatchProvider.GOOGLE: "GOOGLE_GENERATIVE_AI_API_KEY",
-    BatchProvider.GROQ: "GROQ_API_KEY",
-    BatchProvider.MISTRAL: "MISTRAL_API_KEY",
-    BatchProvider.OPENAI: "OPENAI_API_KEY",
-    BatchProvider.TOGETHER: "TOGETHER_API_KEY",
-    BatchProvider.XAI: "XAI_API_KEY",
-}
-
 
 class _RemoteMediaDeferred(Exception):
     pass
@@ -99,9 +90,6 @@ class _MediaBudget:
             )
 
 
-_BASE_URL_ENV = {
-    provider: f"{name.removesuffix('_API_KEY')}_BASE_URL" for provider, name in _API_KEY_ENV.items()
-}
 _GOOGLE_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 
 
@@ -176,19 +164,19 @@ class Batchwork:
     ) -> ProviderCredentials:
         supplied = ProviderCredentials() if credentials is None else coerce_credentials(credentials)
         configured = self._credentials.get(provider, ProviderCredentials())
-        environment_key = os.getenv(_API_KEY_ENV[provider])
-        if provider is BatchProvider.GOOGLE and environment_key is None:
-            environment_key = os.getenv("GEMINI_API_KEY")
-        if provider is BatchProvider.AZURE and environment_key is None:
-            environment_key = os.getenv("AZURE_OPENAI_API_KEY")
         merged_headers = {**configured.headers, **supplied.headers, **dict(headers or {})}
+        selected_key = api_key or supplied.api_key or configured.api_key
+        if not selected_key and not (
+            provider is BatchProvider.AZURE and has_caller_auth(merged_headers)
+        ):
+            selected_key = os.getenv(api_key_variable(provider))
         return ProviderCredentials(
-            api_key=api_key or supplied.api_key or configured.api_key or environment_key,
+            api_key=selected_key,
             base_url=(
                 base_url
                 or supplied.base_url
                 or configured.base_url
-                or os.getenv(_BASE_URL_ENV[provider])
+                or os.getenv(BASE_URL_ENV[provider])
             ),
             headers=merged_headers,
         )

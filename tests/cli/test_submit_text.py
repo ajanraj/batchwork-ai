@@ -416,7 +416,7 @@ def test_invalid_explicit_config_fails_before_source_or_provider_work(
         ("groq", "responses"),
         ("mistral", "completions"),
         ("together", "responses"),
-        ("xai", "chat-completions"),
+        ("xai", "completions"),
     ),
 )
 def test_submit_text_rejects_unsupported_provider_endpoint_before_provider_work(

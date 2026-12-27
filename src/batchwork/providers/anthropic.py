@@ -56,7 +56,7 @@ class AnthropicAdapter:
         return base_url(credentials, "https://api.anthropic.com")
 
     def _headers(self, credentials: ProviderCredentials) -> dict[str, str]:
-        key = api_key(credentials, ["ANTHROPIC_API_KEY"], "Anthropic")
+        key = api_key(credentials, self.id, "Anthropic")
         return merge_headers(
             {
                 "x-api-key": key,

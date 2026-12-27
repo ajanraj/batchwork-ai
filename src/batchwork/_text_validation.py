@@ -1,10 +1,9 @@
-"""Provider text option merging and strict preflight validation."""
+"""Strict provider preflight validation for text requests."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 
-from ._serialization import _provider_options
 from ._typing import is_string_mapping
 from .errors import _OptionConflictError, _ProviderOptionError, _UnsupportedSettingError
 from .types import BatchProvider, ModelKind
@@ -21,6 +20,7 @@ _TEXT_PROVIDER_OPTIONS = {
             "inferenceGeo",
             "mcpServers",
             "metadata",
+            "outputFormat",
             "speed",
             "taskBudget",
             "thinking",
@@ -42,7 +42,14 @@ _TEXT_PROVIDER_OPTIONS = {
         }
     ),
     BatchProvider.GROQ: frozenset(
-        {"parallelToolCalls", "reasoningEffort", "reasoningFormat", "serviceTier", "user"}
+        {
+            "includeReasoning",
+            "parallelToolCalls",
+            "reasoningEffort",
+            "reasoningFormat",
+            "serviceTier",
+            "user",
+        }
     ),
     BatchProvider.MISTRAL: frozenset(
         {
@@ -102,6 +109,7 @@ _OPENAI_ENDPOINT_OPTIONS = {
         "parallelToolCalls",
         "previousResponseId",
         "reasoningEffort",
+        "reasoningMode",
         "reasoningSummary",
         "store",
         "textVerbosity",
@@ -121,7 +129,7 @@ _TEXT_ENDPOINTS = tuple(_ENDPOINT_KINDS)
 _ENDPOINT_NAMES = {kind: endpoint for endpoint, kind in _ENDPOINT_KINDS.items()}
 _PROVIDER_ENDPOINTS = {
     BatchProvider.OPENAI: frozenset(_ENDPOINT_KINDS),
-    BatchProvider.XAI: frozenset({"responses"}),
+    BatchProvider.XAI: frozenset({"responses", "chat-completions"}),
     BatchProvider.GROQ: frozenset({"chat-completions"}),
     BatchProvider.MISTRAL: frozenset({"chat-completions"}),
     BatchProvider.TOGETHER: frozenset({"chat-completions"}),
@@ -133,20 +141,6 @@ _PROVIDER_ENDPOINTS = {
 def _canonical_value(item: Mapping[str, object], snake: str) -> object | None:
     camel = "".join([snake.split("_")[0], *[part.title() for part in snake.split("_")[1:]]])
     return item.get(snake, item.get(camel))
-
-
-def _merge_text_request(
-    base: Mapping[str, object], request: Mapping[str, object], provider: BatchProvider
-) -> dict[str, object]:
-    merged = {**base, **{key: value for key, value in request.items() if value is not None}}
-    options = {
-        **_provider_options(base, provider),
-        **_provider_options(request, provider),
-    }
-    if options:
-        merged.pop("providerOptions", None)
-        merged["provider_options"] = {provider.value: options}
-    return merged
 
 
 def _text_endpoint_kind(provider: BatchProvider, endpoint: str) -> ModelKind:
@@ -162,13 +156,24 @@ def _openai_reasoning_enabled(model_id: str, options: Mapping[str, object]) -> b
     forced = options.get("forceReasoning")
     if isinstance(forced, bool):
         return forced
-    return model_id.startswith(("o1", "o3", "o4-mini")) or (
+    return model_id.startswith(("o1", "o3", "o4-mini", "gpt-6-", "gpt-6.")) or (
         model_id.startswith("gpt-5") and not model_id.startswith("gpt-5-chat")
     )
 
 
 def _openai_supports_non_reasoning(model_id: str) -> bool:
-    return model_id.startswith(("gpt-5.1", "gpt-5.2", "gpt-5.3", "gpt-5.4", "gpt-5.5"))
+    return model_id.startswith(
+        (
+            "gpt-5.1",
+            "gpt-5.2",
+            "gpt-5.3",
+            "gpt-5.4",
+            "gpt-5.5",
+            "gpt-5.6",
+            "gpt-6-luna",
+            "gpt-6.1-terra",
+        )
+    )
 
 
 def _provider_option_failure(provider: BatchProvider, kind: ModelKind, key: str) -> None:
@@ -188,6 +193,8 @@ def _validate_text_preflight(
 ) -> None:
     if provider is BatchProvider.OPENAI:
         allowed = _OPENAI_ENDPOINT_OPTIONS[kind]
+    elif provider is BatchProvider.XAI and kind is ModelKind.CHAT:
+        allowed = frozenset({"logprobs", "reasoningEffort", "topLogprobs"})
     elif provider is BatchProvider.TOGETHER:
         reserved = sorted(_TOGETHER_RESERVED_OPTIONS.intersection(options))
         if reserved:
@@ -232,6 +239,7 @@ def _validate_text_preflight(
         "audioTimestamp",
         "disableParallelToolUse",
         "forceReasoning",
+        "includeReasoning",
         "parallelToolCalls",
         "safePrompt",
         "store",
@@ -248,6 +256,7 @@ def _validate_text_preflight(
         "promptCacheRetention",
         "reasoningEffort",
         "reasoningFormat",
+        "reasoningMode",
         "reasoningSummary",
         "safetyIdentifier",
         "serviceTier",
@@ -274,14 +283,23 @@ def _validate_text_preflight(
             or (isinstance(logprobs, int) and not isinstance(logprobs, bool) and logprobs >= 0),
             "a boolean or non-negative integer",
         )
+        if provider is BatchProvider.XAI and type(logprobs) is int:
+            require_shape("logprobs", logprobs <= 8, "a boolean or integer between 0 and 8")
+            if options.get("topLogprobs") is not None:
+                raise _OptionConflictError(
+                    "batchwork: use either numeric logprobs or topLogprobs for xAI."
+                )
     enum_values = {
         "promptCacheRetention": {"24h", "in-memory"},
         "reasoningEffort": {"default", "high", "low", "medium", "minimal", "none", "xhigh"},
+        "reasoningMode": {"standard", "pro"},
         "reasoningSummary": {"auto", "concise", "detailed"},
         "systemMessageMode": {"developer", "remove", "system"},
         "textVerbosity": {"high", "low", "medium"},
         "truncation": {"auto", "disabled"},
     }
+    if provider is BatchProvider.OPENAI and kind is ModelKind.RESPONSES:
+        enum_values["reasoningEffort"].add("max")
     for key, valid_values in enum_values.items():
         value = options.get(key)
         if value is not None and isinstance(value, str) and value not in valid_values:
@@ -324,6 +342,14 @@ def _validate_text_preflight(
             "a JSON array" if provider is BatchProvider.OPENAI else "a JSON object",
         )
 
+    if (
+        provider is BatchProvider.GROQ
+        and options.get("includeReasoning") is not None
+        and options.get("reasoningFormat") is not None
+    ):
+        raise _OptionConflictError(
+            "batchwork: Groq includeReasoning conflicts with reasoningFormat. Choose one."
+        )
     max_tokens = _canonical_value(item, "max_output_tokens")
     if (
         provider is BatchProvider.OPENAI
@@ -352,6 +378,15 @@ def _validate_text_preflight(
         raise _OptionConflictError(
             "batchwork: canonical tool_choice conflicts with OpenAI provider option allowedTools."
         )
+    output_format = options.get("outputFormat")
+    if provider is BatchProvider.ANTHROPIC and output_format is not None:
+        require_shape(
+            "outputFormat",
+            is_string_mapping(output_format)
+            and output_format.get("type") == "json_schema"
+            and is_string_mapping(output_format.get("schema")),
+            'a JSON object with type "json_schema" and a schema object',
+        )
     thinking = options.get("thinking")
     if (
         provider is BatchProvider.ANTHROPIC
@@ -370,6 +405,21 @@ def _validate_text_preflight(
             )
 
     if provider is BatchProvider.OPENAI and _openai_reasoning_enabled(model_id, options):
+        if model_id.startswith(("gpt-6-", "gpt-6.")):
+            effort = options.get("reasoningEffort")
+            if effort == "minimal" or (
+                effort == "none" and not _openai_supports_non_reasoning(model_id)
+            ):
+                raise _ProviderOptionError(
+                    f"batchwork: {model_id} does not support reasoningEffort {effort!r}. "
+                    "Omit the setting to use the model default."
+                )
+            if model_id.startswith("gpt-6.3-astra") and options.get("reasoningMode") == "pro":
+                raise _ProviderOptionError(
+                    "batchwork: GPT-6.3 Astra does not support reasoningMode 'pro'."
+                )
+            if _canonical_value(item, "stop_sequences") is not None:
+                raise _UnsupportedSettingError(f"batchwork: remove stop_sequences for {model_id}.")
         conflicts = {"frequency_penalty", "presence_penalty"} if kind is ModelKind.CHAT else set()
         if not (
             _openai_supports_non_reasoning(model_id) and options.get("reasoningEffort") == "none"

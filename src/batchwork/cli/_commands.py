@@ -16,9 +16,16 @@ from typing import NoReturn, TypeVar
 import click
 
 from batchwork._text_validation import _TEXT_ENDPOINTS
-from batchwork.types import BatchProvider, BatchResult, BatchSnapshot, BatchStatus
+from batchwork.providers._environment import API_KEY_NAMES
+from batchwork.types import (
+    BatchProvider,
+    BatchResult,
+    BatchSnapshot,
+    BatchStatus,
+    LiteralToolChoice,
+)
 
-from ._config import API_KEY_ENV, ConfigError, load_config, registry_path, select_profile
+from ._config import ConfigError, load_config, registry_path, select_profile
 from ._contract import (
     MODALITIES,
     ConfigProviderView,
@@ -55,7 +62,7 @@ from ._failures import (
     usage_failure,
 )
 from ._human import ProgressReporter, human_error, human_table, terminal_color
-from ._input import INPUT_FORMATS
+from ._input import INPUT_FORMATS, TOOL_CHOICES
 from ._lifecycle import (
     LifecycleFailure,
     LifecycleOptions,
@@ -578,7 +585,7 @@ def _text_options(function: CommandFunction) -> CommandFunction:
         click.option("--stop", metavar="TEXT", multiple=True, help="Repeatable stop sequence."),
         click.option(
             "--tool-choice",
-            type=click.Choice(["auto", "none", "required"], case_sensitive=True),
+            type=click.Choice(TOOL_CHOICES, case_sensitive=True),
             help="Default tool-selection behavior.",
         ),
         click.option(
@@ -606,13 +613,13 @@ def _image_options(function: CommandFunction) -> CommandFunction:
         click.option(
             "--aspect-ratio",
             metavar="WIDTH:HEIGHT",
-            help="Default generated-image aspect ratio.",
+            help="Default image aspect ratio. xAI also accepts auto.",
         ),
         click.option("--seed", type=int, help="Default deterministic seed when supported."),
         click.option(
             "--size",
             metavar="WIDTHxHEIGHT",
-            help="Default generated-image dimensions.",
+            help="Default image dimensions or auto for GPT Image.",
         ),
     )
     for option in reversed(options):
@@ -630,7 +637,7 @@ def _image_edit_options(function: CommandFunction) -> CommandFunction:
         click.option(
             "--size",
             metavar="WIDTHxHEIGHT",
-            help="Default edited-image dimensions.",
+            help="Default edited image dimensions or auto for GPT Image.",
         ),
     )
     for option in reversed(options):
@@ -981,11 +988,13 @@ def _run_submission(
             spool.close()
     elif mode is OutputMode.HUMAN:
         color = terminal_color(root, mode, sys.stdout)
+        # Some providers first report final usage on the refresh before downloading results.
+        summary = collected if collected.batch_usage is not None else waited
         click.echo(
             render_snapshot(
-                waited,
+                summary,
                 mode,
-                title=f"Job {waited.snapshot.status.value}",
+                title=f"Job {summary.snapshot.status.value}",
                 color=color,
             ),
             nl=False,
@@ -996,7 +1005,7 @@ def _run_submission(
                 collected,
                 mode,
                 materialization=materializer.summary() if materializer is not None else None,
-                show_usage=waited.batch_usage is None,
+                show_usage=summary.batch_usage is None,
                 color=color,
             ),
             nl=False,
@@ -1044,7 +1053,7 @@ def submit_text(
     frequency_penalty: float | None,
     presence_penalty: float | None,
     stop: tuple[str, ...],
-    tool_choice: str | None,
+    tool_choice: LiteralToolChoice | None,
     endpoint: str | None,
 ) -> None:
     """Submit text or message requests from SOURCE.
@@ -1218,7 +1227,7 @@ def run_text(
     frequency_penalty: float | None,
     presence_penalty: float | None,
     stop: tuple[str, ...],
-    tool_choice: str | None,
+    tool_choice: LiteralToolChoice | None,
     endpoint: str | None,
     timeout: str | None,
     poll_interval: float | None,
@@ -2417,7 +2426,7 @@ def config_show(root: RootOptions) -> None:
         if profile is None
         else {
             provider.value: ConfigProviderView(
-                api_key_env=settings.api_key_env or API_KEY_ENV[provider],
+                api_key_env=settings.api_key_env or API_KEY_NAMES[provider][0],
                 base_url=settings.base_url,
                 headers=settings.headers,
                 header_env=settings.header_env,

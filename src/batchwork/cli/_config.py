@@ -28,19 +28,6 @@ HEADER_NAME = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 SENSITIVE_HEADERS = frozenset(
     {"authorization", "cookie", "proxy-authorization", "x-api-key", "api-key"}
 )
-API_KEY_ENV = {
-    BatchProvider.ANTHROPIC: "ANTHROPIC_API_KEY",
-    BatchProvider.AZURE: "AZURE_API_KEY",
-    BatchProvider.GOOGLE: "GOOGLE_GENERATIVE_AI_API_KEY",
-    BatchProvider.GROQ: "GROQ_API_KEY",
-    BatchProvider.MISTRAL: "MISTRAL_API_KEY",
-    BatchProvider.OPENAI: "OPENAI_API_KEY",
-    BatchProvider.TOGETHER: "TOGETHER_API_KEY",
-    BatchProvider.XAI: "XAI_API_KEY",
-}
-BASE_URL_ENV = {
-    provider: f"{name.removesuffix('_API_KEY')}_BASE_URL" for provider, name in API_KEY_ENV.items()
-}
 
 
 class ConfigError(click.ClickException):

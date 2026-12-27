@@ -496,7 +496,7 @@ def test_installed_embedding_lifecycle_for_each_provider(
 ) -> None:
     source = tmp_path / "embeddings.jsonl"
     source.write_text('{"value":"hello"}\n')
-    dimension_args = [] if case.provider == "mistral" else ["--dimensions", "3"]
+    dimension_args = ["--dimensions", "3"]
     with _provider_server(case, embedding=True) as (base_url, handler):
         ran = _run(
             tmp_path,
@@ -732,7 +732,7 @@ base_url = "{base_url}"
         )
         assert request == {
             "custom_id": "request-0",
-            "body": {"input": ["hello"], "encoding_format": "float"},
+            "body": {"input": ["hello"], "encoding_format": "float", "output_dimension": 3},
         }
         create = next(body for path, body in handler.bodies if path == "/v1/batch/jobs")
         assert json.loads(create) == {

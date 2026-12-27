@@ -26,7 +26,6 @@ from ._serialization import (
     _xai_responses_input,
 )
 from ._text_validation import (
-    _merge_text_request,
     _openai_reasoning_enabled,
     _openai_supports_non_reasoning,
     _validate_text_preflight,
@@ -40,7 +39,7 @@ from .errors import (
     _ProviderOptionError,
     _UnsupportedSettingError,
 )
-from .types import BatchLimits, BatchProvider, ModelKind
+from .types import BatchLimits, BatchProvider, ModelKind, default_model_kind
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,9 +57,18 @@ def wire_provider(provider: BatchProvider) -> BatchProvider:
 
 
 _TEXT_PROVIDERS = frozenset(BatchProvider)
-_EMBEDDING_PROVIDERS = frozenset(
-    {BatchProvider.OPENAI, BatchProvider.GOOGLE, BatchProvider.MISTRAL}
-)
+_EMBEDDING_DIMENSION_OPTION = {
+    BatchProvider.OPENAI: "dimensions",
+    BatchProvider.GOOGLE: "outputDimensionality",
+    BatchProvider.MISTRAL: "outputDimension",
+}
+_GOOGLE_EMBEDDING_FLAGS = ("audioTrackExtraction", "autoTruncate", "documentOcr")
+GOOGLE_EMBEDDING_CONFIG = ("outputDimensionality", "taskType", "title", *_GOOGLE_EMBEDDING_FLAGS)
+_EMBEDDING_OPTIONS = {
+    BatchProvider.OPENAI: {"dimensions", "user"},
+    BatchProvider.GOOGLE: {"content", *GOOGLE_EMBEDDING_CONFIG},
+    BatchProvider.MISTRAL: {"outputDimension", "outputDtype"},
+}
 _IMAGE_PROVIDERS = frozenset({BatchProvider.OPENAI, BatchProvider.GOOGLE, BatchProvider.XAI})
 _GOOGLE_EMBEDDING_TASK_TYPES = frozenset(
     {
@@ -80,7 +88,15 @@ _GOOGLE_EMBEDDING_TASK_TYPES = frozenset(
 def _anthropic_capabilities(model_id: str) -> tuple[int, bool, bool, bool]:
     if any(
         name in model_id
-        for name in ("claude-opus-4-8", "claude-opus-4-7", "claude-fable-5", "claude-sonnet-5")
+        for name in (
+            "claude-opus-4-8",
+            "claude-opus-4-7",
+            "claude-fable-5",
+            "claude-sonnet-5",
+            "claude-opus-5",
+            "claude-haiku-5",
+            "claude-mythos-5",
+        )
     ):
         return 128_000, True, True, True
     if any(name in model_id for name in ("claude-sonnet-4-6", "claude-opus-4-6")):
@@ -158,9 +174,9 @@ def _assigned(requests: Sequence[Request]) -> list[tuple[str, dict[str, object]]
 
 
 def _validate_embedding_option_values(
-    provider: BatchProvider, options: Mapping[str, object]
+    provider: BatchProvider, model_id: str, options: Mapping[str, object]
 ) -> None:
-    dimension_key = "dimensions" if provider is BatchProvider.OPENAI else "outputDimensionality"
+    dimension_key = _EMBEDDING_DIMENSION_OPTION[provider]
     if dimension_key in options:
         dimensions = options[dimension_key]
         if not isinstance(dimensions, int) or isinstance(dimensions, bool) or dimensions < 1:
@@ -170,8 +186,25 @@ def _validate_embedding_option_values(
     if provider is BatchProvider.OPENAI and "user" in options:
         if not isinstance(options["user"], str):
             raise _ProviderOptionError('batchwork: provider option "user" must be a string.')
+    if provider is BatchProvider.MISTRAL and "outputDtype" in options:
+        if options["outputDtype"] not in ("float", "int8", "uint8", "binary", "ubinary"):
+            raise _ProviderOptionError(
+                'batchwork: provider option "outputDtype" must be float, int8, uint8, '
+                "binary, or ubinary."
+            )
     if provider is BatchProvider.GOOGLE:
-        if "taskType" in options and options["taskType"] not in _GOOGLE_EMBEDDING_TASK_TYPES:
+        for key in _GOOGLE_EMBEDDING_FLAGS:
+            if key in options and not isinstance(options[key], bool):
+                raise _ProviderOptionError(f'batchwork: provider option "{key}" must be a boolean.')
+        if model_id.startswith("gemini-embedding-2") and "taskType" in options:
+            raise _ProviderOptionError(
+                "batchwork: Gemini Embedding 2 does not accept taskType. "
+                "Describe the task in the input text instead."
+            )
+        if "taskType" in options and (
+            not isinstance(options["taskType"], str)
+            or options["taskType"] not in _GOOGLE_EMBEDDING_TASK_TYPES
+        ):
             raise _ProviderOptionError(
                 'batchwork: provider option "taskType" is not a supported embedding task type.'
             )
@@ -184,12 +217,15 @@ def _validate_embedding_option_values(
 
 
 def _chat_body_options(provider: BatchProvider, options: Mapping[str, object]) -> dict[str, object]:
+    if provider is BatchProvider.XAI:
+        return _mapped_options(options, {"reasoningEffort": "reasoning_effort"})
     if provider == BatchProvider.GROQ:
         return _mapped_options(
             options,
             {
                 "user": "user",
                 "parallelToolCalls": "parallel_tool_calls",
+                "includeReasoning": "include_reasoning",
                 "reasoningFormat": "reasoning_format",
                 "reasoningEffort": "reasoning_effort",
                 "serviceTier": "service_tier",
@@ -243,11 +279,11 @@ def _chat_body_options(provider: BatchProvider, options: Mapping[str, object]) -
 
 def _openai_supports_service_tier(model_id: str, tier: object) -> bool:
     if tier == "flex":
-        return model_id.startswith(("o3", "o4-mini")) or (
+        return model_id.startswith(("o3", "o4-mini", "gpt-6-", "gpt-6.")) or (
             model_id.startswith("gpt-5") and not model_id.startswith("gpt-5-chat")
         )
     if tier == "priority":
-        return model_id.startswith(("gpt-4", "o3", "o4-mini")) or (
+        return model_id.startswith(("gpt-4", "gpt-6-", "gpt-6.", "o3", "o4-mini")) or (
             model_id.startswith("gpt-5")
             and not model_id.startswith(("gpt-5-nano", "gpt-5-chat", "gpt-5.4-nano"))
         )
@@ -314,12 +350,14 @@ def _openai_responses_options(options: Mapping[str, object], model_id: str) -> d
 
     reasoning_model = _openai_reasoning_enabled(model_id, options)
     effort = options.get("reasoningEffort")
+    mode = options.get("reasoningMode")
     summary = options.get("reasoningSummary")
     if summary is None and effort is not None and effort != "none":
         summary = "detailed"
-    if reasoning_model and (effort is not None or summary is not None):
+    if reasoning_model and (effort is not None or mode is not None or summary is not None):
         body["reasoning"] = {
             **({"effort": effort} if effort is not None else {}),
+            **({"mode": mode} if mode is not None else {}),
             **({"summary": summary} if summary is not None else {}),
         }
     if options.get("store") is False and reasoning_model:
@@ -510,6 +548,8 @@ def _text_body(
                         )
             body["context_management"] = {"edits": normalized_edits}
         output_config: dict[str, object] = {}
+        if options.get("outputFormat") is not None:
+            output_config["format"] = options["outputFormat"]
         if options.get("effort") is not None:
             output_config["effort"] = options["effort"]
         task_budget = options.get("taskBudget")
@@ -749,7 +789,7 @@ def _text_body(
                 "retrievalConfig": retrieval_config,
             }
         endpoint = f"/v1beta/models/{model_id}:generateContent"
-    elif provider == BatchProvider.XAI:
+    elif provider == BatchProvider.XAI and kind is ModelKind.RESPONSES:
         body = {
             "model": model_id,
             "input": _xai_responses_input(item),
@@ -764,10 +804,6 @@ def _text_body(
             value = _value(item, source, camel)
             if value is not None:
                 body[target] = value
-        if options.get("logprobs") is True or options.get("topLogprobs") is not None:
-            body["logprobs"] = True
-        if options.get("topLogprobs") is not None:
-            body["top_logprobs"] = options["topLogprobs"]
         reasoning: dict[str, object] = {}
         if options.get("reasoningEffort") is not None:
             reasoning["effort"] = options["reasoningEffort"]
@@ -1021,6 +1057,17 @@ def _text_body(
                 if provider == BatchProvider.GROQ
                 else "/v1/chat/completions"
             )
+    if provider is BatchProvider.XAI:
+        logprobs = options.get("logprobs")
+        top = options.get("topLogprobs")
+        if isinstance(logprobs, int) and not isinstance(logprobs, bool):
+            top = logprobs
+        if top is not None:
+            body["top_logprobs"] = top
+        if kind is ModelKind.CHAT and (logprobs is True or top is not None):
+            body["logprobs"] = True
+        elif kind is ModelKind.RESPONSES and logprobs is True and top is None:
+            body["top_logprobs"] = 0
     body.pop("stream", None)
     return body, endpoint
 
@@ -1032,12 +1079,16 @@ def build_text_bodies(
     defaults: Request | None = None,
     limits: BatchLimits | None = None,
     *,
-    kind: ModelKind = ModelKind.CHAT,
+    kind: ModelKind | None = None,
     strict: bool = False,
 ) -> list[BuiltRequest]:
     """Serialize text requests using request-over-default precedence."""
 
     provider = wire_provider(provider)
+    if kind is None:
+        kind = default_model_kind(provider)
+    if provider is BatchProvider.XAI and kind is ModelKind.COMPLETION:
+        raise _UnsupportedSettingError("batchwork: use Chat Completions or Responses for xAI.")
     if provider not in _TEXT_PROVIDERS:
         raise BatchworkError(
             f"batchwork: provider {provider.value} does not offer batch text generation."
@@ -1046,7 +1097,7 @@ def build_text_bodies(
     base = _mapping(defaults)
     built: list[BuiltRequest] = []
     for custom_id, request in _assigned(requests):
-        merged = _merge_text_request(base, request, provider)
+        merged = _merge_item(base, request, provider)
         if strict:
             _validate_text_preflight(
                 provider, model_id, merged, _provider_options(merged, provider), kind
@@ -1066,7 +1117,7 @@ def build_embedding_bodies(
     *,
     strict: bool = False,
 ) -> list[BuiltRequest]:
-    if provider not in _EMBEDDING_PROVIDERS:
+    if provider not in _EMBEDDING_DIMENSION_OPTION:
         raise UnsupportedProviderError(
             provider.value,
             f'batchwork: provider "{provider.value}" does not offer batch embeddings. '
@@ -1076,41 +1127,23 @@ def build_embedding_bodies(
     base = _mapping(defaults)
     built: list[BuiltRequest] = []
     for custom_id, request in _assigned(requests):
-        item = {**base, **{key: value for key, value in request.items() if value is not None}}
-        merged_options = {
-            **_provider_options(base, provider),
-            **_provider_options(request, provider),
-        }
-        if merged_options:
-            item.pop("providerOptions", None)
-            item["provider_options"] = {provider.value: merged_options}
+        item = _merge_item(base, request, provider)
         options = _provider_options(item, provider)
         dimensions = item.get("dimensions")
-        if dimensions is not None and provider is BatchProvider.MISTRAL:
-            raise _UnsupportedSettingError(
-                'batchwork: provider "mistral" does not support canonical setting "dimensions".'
-            )
-        dimension_option = (
-            "dimensions" if provider is BatchProvider.OPENAI else "outputDimensionality"
-        )
+        dimension_option = _EMBEDDING_DIMENSION_OPTION[provider]
         if dimensions is not None and dimension_option in options:
             raise _OptionConflictError(
                 f'batchwork: canonical setting "dimensions" conflicts with provider option '
                 f'"{dimension_option}".'
             )
         if strict:
-            allowed = {
-                BatchProvider.OPENAI: {"dimensions", "user"},
-                BatchProvider.GOOGLE: {"content", "outputDimensionality", "taskType", "title"},
-                BatchProvider.MISTRAL: set(),
-            }[provider]
-            unknown = sorted(set(options) - allowed)
+            unknown = sorted(set(options) - _EMBEDDING_OPTIONS[provider])
             if unknown:
                 raise _ProviderOptionError(
                     f'batchwork: provider option "{unknown[0]}" is not supported for '
                     f"{provider.value} embeddings."
                 )
-            _validate_embedding_option_values(provider, options)
+            _validate_embedding_option_values(provider, model_id, options)
         value = item.get("value")
         if not isinstance(value, str):
             raise BatchworkError("batchwork: embedding request value must be a string.")
@@ -1130,7 +1163,7 @@ def build_embedding_bodies(
                         )
                     parts.extend(extra)
             body = {"model": f"models/{model_id}", "content": {"parts": parts}}
-            for key in ("outputDimensionality", "taskType", "title"):
+            for key in GOOGLE_EMBEDDING_CONFIG:
                 if options.get(key) is not None:
                     body[key] = options[key]
             if dimensions is not None:
@@ -1138,12 +1171,15 @@ def build_embedding_bodies(
             endpoint = f"/v1beta/models/{model_id}:embedContent"
         else:
             body = {"model": model_id, "input": [value], "encoding_format": "float"}
-            if provider == BatchProvider.OPENAI:
-                for key in ("dimensions", "user"):
-                    if options.get(key) is not None:
-                        body[key] = options[key]
-                if dimensions is not None:
-                    body["dimensions"] = dimensions
+            if provider is BatchProvider.OPENAI and options.get("user") is not None:
+                body["user"] = options["user"]
+            if provider is BatchProvider.MISTRAL and options.get("outputDtype") is not None:
+                body["output_dtype"] = options["outputDtype"]
+            if dimensions is None:
+                dimensions = options.get(dimension_option)
+            if dimensions is not None:
+                key = "output_dimension" if provider is BatchProvider.MISTRAL else "dimensions"
+                body[key] = dimensions
             endpoint = "/v1/embeddings"
         _validate_size(custom_id, body, limits)
         built.append(BuiltRequest(body=body, custom_id=custom_id, endpoint=endpoint))
@@ -1169,14 +1205,7 @@ def build_image_bodies(
     base = _mapping(defaults)
     built: list[BuiltRequest] = []
     for custom_id, request in _assigned(requests):
-        item = {**base, **{key: value for key, value in request.items() if value is not None}}
-        merged_options = {
-            **_provider_options(base, provider),
-            **_provider_options(request, provider),
-        }
-        if merged_options:
-            item.pop("providerOptions", None)
-            item["provider_options"] = {provider.value: merged_options}
+        item = _merge_item(base, request, provider)
         prompt = item.get("prompt")
         if not isinstance(prompt, str):
             raise BatchworkError("batchwork: image request prompt must be a string.")
@@ -1283,7 +1312,18 @@ _TRANSLATION_PROVIDERS = frozenset({BatchProvider.GROQ, BatchProvider.TOGETHER})
 _VIDEO_PROVIDERS = frozenset({BatchProvider.XAI})
 
 _VIDEO_RESOLUTION_MAP = {"1280x720": "720p", "854x480": "480p", "640x480": "480p"}
-_VIDEO_OPTION_KEYS = frozenset({"mode", "videoUrl", "referenceImageUrls", "resolution", "imageUrl"})
+_VIDEO_OPTION_KEYS = frozenset(
+    {
+        "mode",
+        "videoUrl",
+        "videoFileId",
+        "referenceImageUrls",
+        "referenceImageFileIds",
+        "resolution",
+        "imageUrl",
+        "imageFileId",
+    }
+)
 
 
 def _merge_item(
@@ -1316,19 +1356,15 @@ def _strict_options(item: Mapping[str, object], provider: BatchProvider) -> dict
     return _provider_options(item, provider)
 
 
-def _image_ref_parts(ref: object) -> tuple[object, object]:
-    if not is_string_mapping(ref):
-        return None, None
-    return ref.get("file_id", ref.get("fileId")), ref.get("image_url", ref.get("imageUrl"))
-
-
-def _openai_image_ref(ref: object) -> dict[str, object]:
-    file_id, image_url = _image_ref_parts(ref)
-    if isinstance(file_id, str):
-        return {"file_id": file_id}
-    if isinstance(image_url, str):
-        return {"image_url": image_url}
-    raise BatchworkError("batchwork: image-edit image references must use `fileId` or `imageUrl`.")
+def _image_ref(ref: object, provider: BatchProvider) -> dict[str, str]:
+    if is_string_mapping(ref):
+        file_id = ref.get("file_id", ref.get("fileId"))
+        image_url = ref.get("image_url", ref.get("imageUrl"))
+        if isinstance(file_id, str) and file_id.strip() and image_url is None:
+            return {"file_id": file_id}
+        if isinstance(image_url, str) and image_url.strip() and file_id is None:
+            return {"url" if provider is BatchProvider.XAI else "image_url": image_url}
+    raise BatchworkError("batchwork: use exactly one non-empty fileId or imageUrl per image.")
 
 
 def build_image_edit_bodies(
@@ -1363,14 +1399,19 @@ def build_image_edit_bodies(
         mask = item.get("mask")
         n = item.get("n")
         size = item.get("size")
+        images = [_image_ref(ref, provider) for ref in raw_images]
         if provider is BatchProvider.OPENAI:
+            if strict:
+                from .providers._image import validate_openai_size
+
+                validate_openai_size(model_id, size)
             body: dict[str, object] = {
-                "images": [_openai_image_ref(ref) for ref in raw_images],
+                "images": images,
                 "model": model_id,
                 "prompt": prompt,
             }
             if mask is not None:
-                body["mask"] = _openai_image_ref(mask)
+                body["mask"] = _image_ref(mask, provider)
             if n is not None:
                 body["n"] = n
             if size is not None:
@@ -1386,24 +1427,11 @@ def build_image_edit_bodies(
                     f'batchwork: image-edit request "{custom_id}" has `size`, but xAI '
                     "image edits take `providerOptions.xai.aspect_ratio` instead."
                 )
-            urls: list[str] = []
-            for ref in raw_images:
-                file_id, image_url = _image_ref_parts(ref)
-                if file_id is not None:
-                    raise BatchworkError(
-                        f'batchwork: image-edit request "{custom_id}" uses a `fileId` '
-                        "reference, but xAI image edits accept image URLs only."
-                    )
-                if not isinstance(image_url, str):
-                    raise BatchworkError(
-                        "batchwork: image-edit image references must use `fileId` or `imageUrl`."
-                    )
-                urls.append(image_url)
             body = {"model": model_id, "prompt": prompt}
-            if len(urls) == 1:
-                body["image"] = {"url": urls[0]}
+            if len(images) == 1:
+                body["image"] = images[0]
             else:
-                body["images"] = [{"url": url} for url in urls]
+                body["images"] = images
             if n is not None:
                 body["n"] = n
         body.update(options)
@@ -1571,18 +1599,36 @@ def build_translation_bodies(
     )
 
 
-def _video_reference_images(custom_id: str, value: object) -> list[dict[str, object]]:
-    if (
-        not isinstance(value, Sequence)
-        or isinstance(value, str)
-        or not (1 <= len(value) <= 7)
-        or not all(isinstance(url, str) and url for url in value)
-    ):
-        raise BatchworkError(
-            f'batchwork: video request "{custom_id}" requires '
-            "`providerOptions.xai.referenceImageUrls` with 1 to 7 non-empty URLs."
+def _video_input(options: Mapping[str, object], media: str) -> dict[str, str] | None:
+    url = options.get(f"{media}Url")
+    file_id = options.get(f"{media}FileId")
+    if url is not None and file_id is not None:
+        raise _OptionConflictError(
+            f"batchwork: xAI {media}Url and {media}FileId are mutually exclusive. Choose one."
         )
-    return [{"url": url} for url in value]
+    value = url if url is not None else file_id
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise _ProviderOptionError(f"batchwork: xAI {media} input must be a non-empty string.")
+    return {"url" if url is not None else "file_id": value}
+
+
+def _video_reference_images(options: Mapping[str, object]) -> list[dict[str, str]]:
+    images: list[dict[str, str]] = []
+    for key, field in (("referenceImageUrls", "url"), ("referenceImageFileIds", "file_id")):
+        values = options.get(key)
+        if values is None:
+            continue
+        if not isinstance(values, list) or not values or len(images) + len(values) > 7:
+            raise _ProviderOptionError(
+                f"batchwork: xAI {key} requires a list with 1 to 7 total reference images."
+            )
+        for value in values:
+            if not isinstance(value, str) or not value.strip():
+                raise _ProviderOptionError(f"batchwork: xAI {key} must contain non-empty strings.")
+            images.append({field: value})
+    return images
 
 
 def build_video_bodies(
@@ -1610,23 +1656,29 @@ def build_video_bodies(
         if not isinstance(prompt, str):
             raise BatchworkError("batchwork: video request prompt must be a string.")
         mode = options.get("mode")
-        video_url = options.get("videoUrl")
-        reference_urls = options.get("referenceImageUrls")
+        video = _video_input(options, "video")
+        image = _video_input(options, "image")
+        references = _video_reference_images(options)
         if mode is None:
-            if video_url is not None:
+            if video:
                 mode = "edit-video"
-            elif reference_urls is not None:
+            elif references:
                 mode = "reference-to-video"
             else:
                 mode = "generation"
         if mode not in ("generation", "edit-video", "extend-video", "reference-to-video"):
             raise _UnsupportedSettingError(
-                f'batchwork: provider option "mode" must be "edit-video", "extend-video", '
-                f'or "reference-to-video", got {mode!r}.'
+                'batchwork: provider option "mode" must be "generation", "edit-video", '
+                f'"extend-video", or "reference-to-video", got {mode!r}.'
             )
         is_edit = mode == "edit-video"
         is_extend = mode == "extend-video"
         is_reference = mode == "reference-to-video"
+        if (video and not (is_edit or is_extend)) or (references and not is_reference):
+            raise _OptionConflictError(
+                f'batchwork: video request "{custom_id}" includes inputs incompatible with {mode}. '
+                "Choose a source video or reference images."
+            )
         duration = item.get("duration")
         aspect_ratio = item.get("aspect_ratio", item.get("aspectRatio"))
         resolution = item.get("resolution")
@@ -1672,17 +1724,21 @@ def build_video_bodies(
                     )
                 body["resolution"] = mapped
         if is_edit or is_extend:
-            if not isinstance(video_url, str) or not video_url:
+            if video is None:
                 raise BatchworkError(
                     f'batchwork: video request "{custom_id}" requires '
-                    "`providerOptions.xai.videoUrl` for xAI video edits and extensions."
+                    "`providerOptions.xai.videoUrl` or `videoFileId` for xAI edits and extensions."
                 )
-            body["video"] = {"url": video_url}
+            body["video"] = video
         if is_reference:
-            body["reference_images"] = _video_reference_images(custom_id, reference_urls)
-        image_url = options.get("imageUrl")
-        if isinstance(image_url, str) and image_url:
-            body["image"] = {"url": image_url}
+            if not references:
+                raise BatchworkError(
+                    f'batchwork: video request "{custom_id}" needs referenceImageUrls '
+                    "or referenceImageFileIds."
+                )
+            body["reference_images"] = references
+        if image is not None:
+            body["image"] = image
         for key, value in options.items():
             if key not in _VIDEO_OPTION_KEYS:
                 body[key] = value

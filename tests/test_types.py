@@ -20,6 +20,7 @@ from batchwork.types import (
     BatchStatus,
     ImagePart,
     ModelKind,
+    ModelSpec,
     ProviderCredentials,
     TextPart,
     ToolMessage,
@@ -150,6 +151,7 @@ def test_ref_provider_precedes_model() -> None:
     assert resolve_model("gemini/gemini-2.5-pro").provider is BatchProvider.GOOGLE
     assert resolve_model("togetherai/meta-llama/test").provider is BatchProvider.TOGETHER
     assert resolve_model("xai/grok-4").kind is ModelKind.RESPONSES
+    assert ModelSpec(provider=BatchProvider.XAI, model_id="grok-4").kind is ModelKind.RESPONSES
 
 
 @pytest.mark.parametrize("model", (ProviderCredentials, BatchRef))

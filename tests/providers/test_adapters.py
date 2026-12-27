@@ -690,6 +690,43 @@ async def test_openai_compatible_lifecycle_uses_provider_route(provider: BatchPr
     assert all(request.headers["authorization"] == "Bearer secret" for request in captured)
 
 
+@pytest.mark.parametrize(
+    ("line_limit", "file_limit", "limits", "message"),
+    [
+        (60, 500, None, "line 2 exceeds the 60 byte limit"),
+        (500, 100, None, "exceeding the 100 byte limit"),
+        (500, 500, BatchLimits(max_upload_bytes=80), "exceeding the 80 byte limit"),
+    ],
+)
+async def test_together_checks_encoded_jsonl_before_upload(
+    monkeypatch: pytest.MonkeyPatch,
+    line_limit: int,
+    file_limit: int,
+    limits: BatchLimits | None,
+    message: str,
+) -> None:
+    monkeypatch.setattr(compatible_module, "_TOGETHER_MAX_LINE_BYTES", line_limit)
+    monkeypatch.setattr(compatible_module, "_TOGETHER_MAX_UPLOAD_BYTES", file_limit)
+
+    def unexpected_upload(request: httpx.Request) -> httpx.Response:
+        pytest.fail(f"unexpected upload to {request.url.path}")
+
+    endpoint = "/v1/chat/completions"
+    async with httpx.AsyncClient(transport=httpx.MockTransport(unexpected_upload)) as client:
+        adapter = get_adapter(BatchProvider.TOGETHER, http_client=client)
+        with pytest.raises(BatchworkError, match=message):
+            await adapter.submit(
+                built=[
+                    BuiltRequest(body={"messages": []}, custom_id="a", endpoint=endpoint),
+                    BuiltRequest(body={"prompt": "猫" * 15}, custom_id="b", endpoint=endpoint),
+                ],
+                credentials=ProviderCredentials(api_key="test"),
+                endpoint=endpoint,
+                model_id="model",
+                limits=limits,
+            )
+
+
 @pytest.mark.asyncio
 async def test_together_uses_pinned_presigned_upload_protocol_before_batch_create(
     monkeypatch: pytest.MonkeyPatch,
@@ -1023,6 +1060,9 @@ async def test_google_embedding_submit_and_inline_result() -> None:
                         "model": "models/embed",
                         "content": {"parts": [{"text": "hello"}]},
                         "outputDimensionality": 256,
+                        "autoTruncate": False,
+                        "documentOcr": True,
+                        "audioTrackExtraction": False,
                         "taskType": "RETRIEVAL_DOCUMENT",
                         "title": "Knowledge base entry",
                     },
@@ -1044,6 +1084,9 @@ async def test_google_embedding_submit_and_inline_result() -> None:
     request_body = sent["batch"]["input_config"]["requests"]["requests"][0]["request"]
     assert request_body["embedContentConfig"] == {
         "outputDimensionality": 256,
+        "autoTruncate": False,
+        "documentOcr": True,
+        "audioTrackExtraction": False,
         "taskType": "RETRIEVAL_DOCUMENT",
         "title": "Knowledge base entry",
     }
@@ -1146,6 +1189,60 @@ async def test_google_inline_submit_rejects_oversized_payload_before_request(
         f"exceeding the {effective_limit} byte limit."
     )
     assert requests == []
+
+
+@pytest.mark.parametrize(
+    ("container", "field"), [("response", "responsesFile"), ("dest", "file_name")]
+)
+async def test_google_streams_file_results_at_configured_endpoint(
+    container: str, field: str
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["x-goog-api-key"] == "test-key"
+        assert request.url.host == "gateway.example"
+        if request.url.path == "/proxy/v1beta/batches/123":
+            return httpx.Response(
+                200, json={"name": "batches/123", "done": True, container: {field: "files/out-1"}}
+            )
+        assert request.url.path == "/proxy/download/v1beta/files/out-1:download"
+        assert request.url.params["alt"] == "media"
+        return httpx.Response(
+            200,
+            content=(
+                b'{"key":"one","response":{"candidates":[{"content":{"parts":[{"text":"hi"}]}}],'
+                b'"usageMetadata":{"totalTokenCount":17}}}\n'
+                b'{"key":"two","error":{"code":400,"message":"bad input"}}'
+            ),
+        )
+
+    credentials = ProviderCredentials(
+        api_key="test-key", base_url="https://gateway.example/proxy/v1beta"
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        adapter = get_adapter(BatchProvider.GOOGLE, http_client=client)
+        snapshot = await adapter.retrieve("batches/123", credentials)
+        items = [item async for item in adapter.results_from_snapshot(snapshot, credentials)]
+    first, second = items
+    assert (first.custom_id, first.text) == ("one", "hi")
+    assert first.usage and first.usage.total_tokens == 17
+    assert second.custom_id == "two"
+    assert second.error and second.error.message == "bad input"
+
+
+@pytest.mark.parametrize(
+    "name", ["https://other.example/files/out", "files/../other", "files/a%2Fb"]
+)
+async def test_google_rejects_result_paths_before_a_download(name: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1beta/batches/123"
+        return httpx.Response(
+            200, json={"name": "batches/123", "done": True, "response": {"responsesFile": name}}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        adapter = get_adapter(BatchProvider.GOOGLE, http_client=client)
+        with pytest.raises(BatchworkError, match="invalid Google result file name"):
+            await anext(adapter.results("batches/123", ProviderCredentials(api_key="test-key")))
 
 
 @pytest.mark.asyncio

@@ -71,7 +71,7 @@ def test_image_edit_xai_single_and_multiple_images() -> None:
                 "prompt": "Edit.",
                 "images": [
                     {"imageUrl": "https://a/one.png"},
-                    {"imageUrl": "https://a/two.png"},
+                    {"fileId": "file-2"},
                 ],
             }
         ],
@@ -79,7 +79,7 @@ def test_image_edit_xai_single_and_multiple_images() -> None:
     assert multi[0].body == {
         "model": "grok-imagine-image",
         "prompt": "Edit.",
-        "images": [{"url": "https://a/one.png"}, {"url": "https://a/two.png"}],
+        "images": [{"url": "https://a/one.png"}, {"file_id": "file-2"}],
     }
     assert multi[0].endpoint == "/v1/images/edits"
 
@@ -111,10 +111,9 @@ def test_image_edit_xai_single_and_multiple_images() -> None:
             {
                 "customId": "e3",
                 "prompt": "x",
-                "images": [{"fileId": "file-1"}],
+                "images": [{"fileId": "file-1", "imageUrl": "https://a/one.png"}],
             },
-            'batchwork: image-edit request "e3" uses a `fileId` reference, but xAI '
-            "image edits accept image URLs only.",
+            "batchwork: use exactly one non-empty fileId or imageUrl per image.",
         ),
     ),
 )
@@ -507,6 +506,60 @@ def test_video_edit_and_extend_routing() -> None:
 def test_video_strict_rejections(item: dict[str, object], message: str) -> None:
     with pytest.raises(BatchworkError, match=message):
         build_video_bodies(BatchProvider.XAI, "grok-imagine-video", [item])
+
+
+@pytest.mark.parametrize(
+    ("options", "field", "expected", "endpoint"),
+    [
+        ({"imageFileId": "file_photo"}, "image", {"file_id": "file_photo"}, "generations"),
+        ({"videoFileId": "file_clip"}, "video", {"file_id": "file_clip"}, "edits"),
+        (
+            {"mode": "extend-video", "videoFileId": "file_clip"},
+            "video",
+            {"file_id": "file_clip"},
+            "extensions",
+        ),
+        (
+            {"referenceImageFileIds": ["file_photo"], "referenceImageUrls": ["https://a/1.png"]},
+            "reference_images",
+            [{"url": "https://a/1.png"}, {"file_id": "file_photo"}],
+            "generations",
+        ),
+    ],
+)
+def test_xai_video_accepts_stored_files(
+    options: dict[str, object], field: str, expected: object, endpoint: str
+) -> None:
+    (built,) = build_video_bodies(
+        BatchProvider.XAI,
+        "grok-imagine-video",
+        [{"prompt": "pan", "providerOptions": {"xai": options}}],
+        strict=True,
+    )
+    assert built.endpoint == f"/v1/videos/{endpoint}"
+    assert built.body[field] == expected
+    assert not options.keys() & built.body.keys()
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"videoUrl": "https://a/v.mp4", "videoFileId": "file_clip"}, "mutually exclusive"),
+        (
+            {"referenceImageUrls": ["https://a/a.png"] * 7, "referenceImageFileIds": ["file_1"]},
+            "1 to 7",
+        ),
+        ({"mode": "generation", "videoFileId": "file_1"}, "incompatible"),
+    ],
+)
+def test_xai_video_rejects_conflicting_inputs(options: dict[str, object], message: str) -> None:
+    with pytest.raises(BatchworkError, match=message):
+        build_video_bodies(
+            BatchProvider.XAI,
+            "grok-imagine-video",
+            [{"prompt": "pan", "providerOptions": {"xai": options}}],
+            strict=True,
+        )
 
 
 def test_video_image_url_and_unknown_options_pass_through() -> None:

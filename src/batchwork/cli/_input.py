@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from io import StringIO
 from pathlib import Path
-from typing import BinaryIO, Generic, TypeVar
+from typing import BinaryIO, Final, Generic, TypeVar, get_args
 
 import click
 from pydantic import ValidationError
@@ -27,12 +27,14 @@ from batchwork.types import (
     BatchTranslationRequest,
     BatchVideoRequest,
     BatchworkModel,
+    LiteralToolChoice,
 )
 
 from ._contract import KnownErrorCode
 from ._failures import CliUsageError
 
 _READ_CHUNK_BYTES = 64 * 1024
+TOOL_CHOICES: Final = get_args(LiteralToolChoice)
 
 
 class InputFormat(StrEnum):
@@ -60,7 +62,7 @@ class _CsvField:
 
 
 def _tool_choice(value: str) -> str:
-    if value not in {"auto", "none", "required"}:
+    if value not in TOOL_CHOICES:
         raise ValueError
     return value
 
