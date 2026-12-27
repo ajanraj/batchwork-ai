@@ -3,7 +3,7 @@ title: Video generation
 description: "Generate, edit, extend, and reference videos through xAI Grok Imagine batch endpoints with Batchwork's signed-URL video results."
 ---
 
-Video batches are supported through xAI (Grok Imagine) only. xAI is currently the only provider whose batch API accepts video generation. OpenAI's Videos API (Sora) is deprecated (shutting down September 24, 2026), so Batchwork deliberately doesn't support it; Google's Veo models aren't batch-compatible. Other providers raise `UnsupportedProviderError` before any network request.
+Batchwork supports video batches through xAI (Grok Imagine). Selecting any other provider raises `UnsupportedProviderError` before a network request.
 
 ## CLI
 

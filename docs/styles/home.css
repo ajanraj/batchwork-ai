@@ -101,6 +101,12 @@
   height: 100%;
 }
 
+img[src="/logos/azure.svg"] {
+  box-sizing: border-box;
+  padding: 0.35em;
+  background: white;
+}
+
 .provider-mark:hover,
 .provider-mark:focus-visible {
   z-index: 2;
@@ -524,6 +530,10 @@
   color: var(--color-foreground);
 }
 
+.provider-table__label {
+  display: none;
+}
+
 .provider-table__row strong {
   display: flex;
   align-items: center;
@@ -810,6 +820,12 @@
 
   .provider-table__row > span {
     grid-column: 1 / -1;
+  }
+
+  .provider-table__label {
+    display: block;
+    color: var(--color-foreground);
+    font-weight: 500;
   }
 
   .provider-table__row > b {

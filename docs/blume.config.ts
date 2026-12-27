@@ -27,7 +27,7 @@ export default defineConfig({
     sources: [{ prefix: "docs", root: "docs", type: "filesystem" }],
   },
   description:
-    "Unified async Python batch API for OpenAI, Anthropic, Google, Groq, Mistral, Together, and xAI.",
+    "Run batch jobs on OpenAI, Azure OpenAI, Anthropic, Google Gemini, Groq, Mistral, Together AI, and xAI with one async Python API and CLI.",
   deployment: { site: "https://batchwork.ajanraj.com" },
   github: {
     branch: "main",
