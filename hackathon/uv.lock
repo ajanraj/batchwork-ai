@@ -26,7 +26,7 @@ wheels = [
 
 [[package]]
 name = "batchwork-ai"
-version = "0.3.0"
+version = "0.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -34,9 +34,9 @@ dependencies = [
     { name = "httpx" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e9/7d/6a3aad9c7a7925c25279eae054694862a6a98149870665b01d5e51cd3888/batchwork_ai-0.3.0.tar.gz", hash = "sha256:16bf0896dd7600756e5b1fb65fbf1cfb656ce9c3f885d372d7268d859aaffedd", size = 146293, upload-time = "2026-09-20T05:57:22.945Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/44/75/2e6f1d60024d0a2b417468244079496721b42cbf49feccb69e4e9e3e047b/batchwork_ai-0.4.0.tar.gz", hash = "sha256:939c583b53fec268940558c5496d86b80d74b370aa95746752e786e4e2391967", size = 155156, upload-time = "2026-12-27T05:14:50.546Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/cb/bb/69e07ac86d2ea8628a685909e43cd327ad47bb05017a50810eca5f3761a5/batchwork_ai-0.3.0-py3-none-any.whl", hash = "sha256:1cf0882296f20a26d4037a2531d879fef79b3597709b874cef30be27126ea37b", size = 174708, upload-time = "2026-09-20T05:57:21.561Z" },
+    { url = "https://files.pythonhosted.org/packages/e8/da/a720ddbace454e111f9423214e5c4c1787fd5113007ba76df3f2c6572d79/batchwork_ai-0.4.0-py3-none-any.whl", hash = "sha256:1d621809e1a68641b4a19f1b5ca188260d723b44c05b620bad4f0c8b62e1c49f", size = 180007, upload-time = "2026-12-27T05:14:49.081Z" },
 ]
 
 [[package]]
