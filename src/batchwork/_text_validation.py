@@ -171,6 +171,7 @@ def _openai_supports_non_reasoning(model_id: str) -> bool:
             "gpt-5.5",
             "gpt-5.6",
             "gpt-6-luna",
+            "gpt-6-sol",
             "gpt-6.1-terra",
         )
     )

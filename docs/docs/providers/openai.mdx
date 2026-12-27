@@ -140,7 +140,9 @@ Batchwork checks each file and job ID before using it in a request path.
 | System messages | May become developer messages or be omitted through OpenAI options |
 | Service tier | Removed for known unsupported model/tier combinations |
 
-On GPT-6.3 Astra, use `reasoningEffort` of `low`, `medium`, `high` or `xhigh`. Responses also accepts `max`. Astra rejects `none` and `reasoningMode="pro"`. GPT-6 Luna and GPT-6.1 Terra accept `reasoningEffort="none"`.
+On GPT-6.3 Astra, use `reasoningEffort` of `low`, `medium`, `high` or `xhigh`. Responses also accepts `max`. Astra rejects `none` and `reasoningMode="pro"`.
+
+GPT-6 Luna, [GPT-6 Sol](https://developers.openai.com/api/docs/models/gpt-6-sol) and GPT-6.1 Terra accept `reasoningEffort="none"`. With reasoning off, you can set `temperature` and `top_p`. Later Sol versions such as GPT-6.1 Sol reject `none`.
 
 For example, this command submits the prompts in `questions.txt` as a single batch.
 

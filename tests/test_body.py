@@ -1245,6 +1245,26 @@ def test_gpt_6_responses_preserve_reasoning_settings_and_chat_token_limit() -> N
     assert "max_tokens" not in chat.body
 
 
+@pytest.mark.parametrize("kind", [ModelKind.CHAT, ModelKind.RESPONSES])
+@pytest.mark.parametrize("strict", [True, False])
+def test_gpt_6_sol_keeps_sampling_with_reasoning_disabled(kind: ModelKind, strict: bool) -> None:
+    request = BatchRequest(
+        prompt="hello",
+        temperature=0.3,
+        top_p=0.8,
+        provider_options={"openai": {"reasoningEffort": "none"}},
+    )
+    (built,) = build_text_bodies(
+        BatchProvider.OPENAI, "gpt-6-sol", [request], kind=kind, strict=strict
+    )
+    assert built.body["temperature"] == 0.3
+    assert built.body["top_p"] == 0.8
+    if kind is ModelKind.CHAT:
+        assert built.body["reasoning_effort"] == "none"
+    else:
+        assert built.body["reasoning"] == {"effort": "none"}
+
+
 @pytest.mark.parametrize(
     ("kind", "option", "value"),
     [
